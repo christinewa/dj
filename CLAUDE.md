@@ -40,6 +40,17 @@ Timing flags:
 
 `node bin/dj.mjs cancel <id|all>` removes queued edits that have not landed.
 
+## Transitions
+
+- Size the transition to the change. Adding or tweaking one layer: one edit on the
+  next bar. Replacing several layers, changing key or changing tempo by more than
+  ~8 bpm: stage it as several queued edits, one every 4 bars.
+- Default to gradual: fade layers out before removing them, bring new ones in quiet
+  and filtered, change harmony last and on a phrase boundary.
+- Only hard-cut when the user asks for a drop or a cut. Then land on an 8- or 16-bar
+  boundary and set it up in the bar before (drop the kick, filter sweep or fill).
+- Say in the reply how long the transition takes and when it finishes.
+
 ## Rules
 
 - One bar means one Strudel cycle. Keep it that way: set tempo with `setcpm(bpm/4)`
