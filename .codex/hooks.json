@@ -1,0 +1,16 @@
+{
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$(git rev-parse --show-toplevel)/bin/dj.mjs\" mark --hook",
+            "timeout": 3,
+            "statusMessage": "dj: stamping the cycle this prompt arrived"
+          }
+        ]
+      }
+    ]
+  }
+}

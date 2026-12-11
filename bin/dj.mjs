@@ -40,14 +40,14 @@ function clockLine(s) {
   return `${s.started ? 'playing' : 'stopped'} | cycle ${f2(s.cycle)} | ${f2(cpm)} cycles/min (1 bar = ${f2(1 / s.cps)}s)`;
 }
 
-function printState(s) {
-  console.log(clockLine(s));
+function printState(s, out = console.log) {
+  out(clockLine(s));
   if (!s.connected) return;
-  if (s.mark) console.log(`last prompt arrived at cycle ${f2(s.mark.cycle)}`);
-  console.log(`\n--- playing now (#${s.live?.id}) ---\n${s.live?.code ?? ''}`);
-  if (!s.queue?.length) return console.log('\n--- queue: empty ---');
+  if (s.mark) out(`last prompt arrived at cycle ${f2(s.mark.cycle)}`);
+  out(`\n--- playing now (#${s.live?.id}) ---\n${s.live?.code ?? ''}`);
+  if (!s.queue?.length) return out('\n--- queue: empty ---');
   for (const q of s.queue) {
-    console.log(`\n--- queued #${q.id} at cycle ${q.from} (in ${f2(q.from - s.cycle)} bars)${q.note ? ` — ${q.note}` : ''} ---\n${q.code}`);
+    out(`\n--- queued #${q.id} at cycle ${q.from} (in ${f2(q.from - s.cycle)} bars)${q.note ? ` — ${q.note}` : ''} ---\n${q.code}`);
   }
 }
 
@@ -59,10 +59,17 @@ try {
     if (!s.connected) {
       if (!flag('hook')) console.log(clockLine(s));
     } else if (flag('hook')) {
-      // Everything Claude needs to queue an edit in one command, no lookups.
-      console.log(`[dj] The music is live. This prompt arrived at cycle ${f2(s.cycle)}; "--in N" counts from there.`);
-      console.log(`[dj] If this prompt asks for a musical change, queue it straight away with ${DJ} queue (see CLAUDE.md). Current state:\n`);
-      printState(s);
+      // Everything the agent needs to queue an edit in one command, no lookups.
+      // Emitted as hook JSON: Codex parses any stdout starting with "[" or "{" as
+      // JSON and fails the hook on plain text like "[dj] ...". Claude Code reads the same shape.
+      const lines = [];
+      const out = (l) => lines.push(l);
+      out(`[dj] The music is live. This prompt arrived at cycle ${f2(s.cycle)}; "--in N" counts from there.`);
+      out(`[dj] If this prompt asks for a musical change, queue it straight away with ${DJ} queue (see AGENTS.md). Current state:\n`);
+      printState(s, out);
+      console.log(JSON.stringify({
+        hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: lines.join('\n') },
+      }));
     } else {
       console.log(`marked cycle ${f2(s.cycle)}. ${clockLine(s)}`);
     }
