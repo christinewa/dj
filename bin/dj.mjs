@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // dj: talk to the running player.
-//   dj state                     what is playing, the clock, the queue
+//   dj state [--full]            what is playing, the clock, the queue
 //   dj mark [--hook]             stamp "the prompt arrived now" (used by the prompt hook)
 //   dj queue <timing> < code     queue a full replacement program (code on stdin or --file F)
 //       --in N      N bars after the last mark   (default: --next)
@@ -10,6 +10,8 @@
 //       --quantize Q   if the target was missed, slip to the next multiple of Q bars (default 4)
 //       --note TEXT    label shown in the queue
 //   dj cancel <id|all>
+//   dj save [name]               write the set played so far to sets/<name>.json
+//   dj load <file>               replace what is playing with a saved set, from cycle 0
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
@@ -33,6 +35,7 @@ async function call(method, route, payload) {
 }
 
 const f2 = (n) => Number(n).toFixed(2);
+const FULL = process.argv.includes('--full') ? Infinity : 3; // queued programs printed in full
 
 function clockLine(s) {
   if (!s.connected) return `no player tab connected (open ${BASE.replace('127.0.0.1', 'localhost')})`;
@@ -46,9 +49,13 @@ function printState(s, out = console.log) {
   if (s.mark) out(`last prompt arrived at cycle ${f2(s.mark.cycle)}`);
   out(`\n--- playing now (#${s.live?.id}) ---\n${s.live?.code ?? ''}`);
   if (!s.queue?.length) return out('\n--- queue: empty ---');
-  for (const q of s.queue) {
-    out(`\n--- queued #${q.id} at cycle ${q.from} (in ${f2(q.from - s.cycle)} bars)${q.note ? ` — ${q.note}` : ''} ---\n${q.code}`);
-  }
+  // A loaded set queues every one of its programs: print the next few in full.
+  s.queue.forEach((q, i) => {
+    const head = `queued #${q.id} at cycle ${q.from} (in ${f2(q.from - s.cycle)} bars)${q.note ? ` — ${q.note}` : ''}`;
+    if (!q.code) out(`\n--- ${head} ---`);
+    else if (i < FULL) out(`\n--- ${head} ---\n${q.code}`);
+    else out(`${i === FULL ? '\n' : ''}--- ${head} --- (${q.code.split('\n').length} lines; "dj state --full" shows it)`);
+  });
 }
 
 try {
@@ -99,6 +106,15 @@ try {
       for (const t of added) console.log(`  + ${t}`);
       for (const t of removed) console.log(`  - ${t}`);
     }
+  } else if (cmd === 'save') {
+    const r = await call('POST', '/save', { name: args[0] });
+    if (!r.ok) throw new Error(r.error);
+    console.log(`saved ${r.segments} segments, ${f2(r.endCycle)} bars: ${r.file}`);
+  } else if (cmd === 'load') {
+    if (!args[0]) throw new Error('usage: dj load <file>');
+    const r = await call('POST', '/load', { set: JSON.parse(readFileSync(args[0], 'utf8')) });
+    if (!r.ok) throw new Error(`REJECTED, nothing changed: ${r.error}`);
+    console.log(`loaded ${r.segments} segments, ends at cycle ${f2(r.endCycle)}. ${r.started ? 'Playing from cycle 0.' : 'Press start in the player tab.'}`);
   } else if (cmd === 'cancel') {
     const id = args[0];
     if (!id) throw new Error('usage: dj cancel <id|all>');
@@ -106,7 +122,7 @@ try {
     if (!r.ok) throw new Error(r.error);
     console.log(r.removed.length ? `cancelled ${r.removed.map((i) => '#' + i).join(', ')}` : 'nothing cancelled (unknown id, or it already landed)');
   } else {
-    console.log(readFileSync(new URL(import.meta.url), 'utf8').split('\n').slice(1, 13).map((l) => l.replace(/^\/\/ ?/, '')).join('\n'));
+    console.log(readFileSync(new URL(import.meta.url), 'utf8').split('\n').slice(1, 14).map((l) => l.replace(/^\/\/ ?/, '')).join('\n'));
   }
 } catch (err) {
   // The prompt hook must never block or add noise when the server is down.

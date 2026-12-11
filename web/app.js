@@ -1,7 +1,10 @@
 // Player page: runs Strudel, owns the clock and the edit queue.
-import { initStrudel, samples, soundMap, Pattern, TimeSpan, Fraction } from '/strudel/index.mjs';
+import { initStrudel, samples, soundMap, silence, Pattern, TimeSpan, Fraction } from '/strudel/index.mjs';
 import { createTimeline, resolveTarget } from '/timeline.mjs';
 import { lintEdit, analyzeLayers } from '/lint.mjs';
+import { buildSet, parseSet } from '/set.mjs';
+
+const SAMPLES = 'github:tidalcycles/dirt-samples';
 
 const DEFAULT_CODE = `setcpm(120/4)
 $: s("bd*4")
@@ -16,7 +19,11 @@ let evalError = null;
 let capturedLayers = []; // each $: layer of the eval in flight, in source order
 let nextId = 1;
 let landedId = null;
-const pendingCps = []; // tempo changes waiting for their cycle: { from, cps }
+// Every segment of the take being played, sorted by `from`. Unlike the timeline it
+// is never pruned: this is what "save set" writes out.
+let history = [];
+let take = { name: 'set', startCps: 0.5, dirty: false }; // dirty: edited since it started
+let lastSet = null; // { name, set } of the take that ended at the last stop
 const logLines = [];
 
 function log(line) {
@@ -31,7 +38,7 @@ const audioContext = new AudioContext();
 
 const repl = await initStrudel({
   audioContext,
-  prebake: () => samples('github:tidalcycles/dirt-samples'),
+  prebake: () => samples(SAMPLES),
   // Every evaluated pattern is captured here and never handed to the scheduler
   // directly; the scheduler only ever plays the timeline.
   editPattern: (pattern) => {
@@ -43,6 +50,14 @@ const repl = await initStrudel({
   },
 });
 const scheduler = repl.scheduler;
+
+// setcpm() in evaluated code must not touch the clock: it only records the tempo
+// the program asks for. tick() applies it when the program's cycle arrives.
+let evalCps;
+const setCps = scheduler.setCps.bind(scheduler);
+scheduler.setCps = (cps) => {
+  evalCps = cps;
+};
 
 // The repl reassigns Pattern.prototype.p (what `$:` compiles to) on every eval.
 // Wrap each new version so the eval's layers are captured one by one for lint.
@@ -60,7 +75,7 @@ const scheduler = repl.scheduler;
     },
   });
 }
-window.dj = { repl, timeline }; // for poking at from the console
+window.dj = { repl, timeline, audioContext }; // for poking at from the console
 
 const now = () => scheduler.now();
 const horizon = () => (scheduler.started ? scheduler.lastEnd : 0);
@@ -70,13 +85,26 @@ async function compile(code) {
   pendingPattern = null;
   evalError = null;
   capturedLayers = [];
-  const cpsBefore = scheduler.cps;
+  evalCps = undefined;
   await repl.evaluate(code, false);
-  const cps = scheduler.cps;
-  if (cps !== cpsBefore) scheduler.setCps(cpsBefore); // tempo changes wait for their cycle too
   if (evalError) throw evalError;
   if (!pendingPattern) throw new Error('code did not produce a pattern');
-  return { pattern: pendingPattern, layers: capturedLayers, cps: cps !== cpsBefore ? cps : undefined };
+  // cps: the absolute tempo the program sets, or undefined if it sets none
+  return { pattern: pendingPattern, layers: capturedLayers, cps: evalCps };
+}
+
+// The tempo in force: the latest one set by a segment the scheduler has reached.
+function applyTempo() {
+  const h = horizon() + 1e-6;
+  let cps;
+  for (const s of timeline.segments()) if (s.from <= h && s.cps !== undefined) cps = s.cps;
+  if (cps !== undefined) setCps(cps);
+}
+
+function record(seg) {
+  history = history.filter((s) => s.from !== seg.from);
+  history.push(seg);
+  history.sort((a, b) => a.from - b.from);
 }
 
 // Evals must not overlap: they share pendingPattern.
@@ -106,10 +134,9 @@ function queueEdit({ code, spec, mark, note }) {
     // lint yields to the audio scheduler; if the target passed meanwhile, resolve again
     if (target.from <= horizon()) target = resolveTarget(spec, { now: now(), horizon: horizon(), mark });
     const seg = timeline.add({ id: nextId++, from: target.from, code, note, pattern, cps, contents: lint.contents });
-    if (cps !== undefined) {
-      if (seg.from <= horizon()) scheduler.setCps(cps);
-      else pendingCps.push({ from: seg.from, cps });
-    }
+    record(seg);
+    take.dirty = true;
+    applyTempo();
     log(`queued #${seg.id} for cycle ${fmt(seg.from)}${target.slipped ? ` (wanted ${target.wanted}, slipped)` : ''}`);
     report();
     for (const w of lint.warnings) log(`warning #${seg.id}: ${w}`);
@@ -126,8 +153,8 @@ function cancel(id) {
     const seg = timeline.segments().find((s) => s.id === i);
     if (!seg || seg.from <= horizon()) return false; // unknown, or already being scheduled
     timeline.remove(i);
-    const i2 = pendingCps.findIndex((c) => c.from === seg.from);
-    if (i2 >= 0) pendingCps.splice(i2, 1);
+    history = history.filter((s) => s !== seg);
+    take.dirty = true;
     log(`cancelled #${i}`);
     return true;
   });
@@ -171,15 +198,12 @@ function render() {
 }
 
 function tick() {
-  // tempo changes: apply once the scheduler's query window reaches their cycle
-  for (let i = pendingCps.length - 1; i >= 0; i--) {
-    if (scheduler.lastEnd >= pendingCps[i].from - 1e-6) {
-      scheduler.setCps(pendingCps[i].cps);
-      pendingCps.splice(i, 1);
-    }
-  }
+  applyTempo();
   const l = live();
-  if (l && l.id !== landedId) {
+  if (l?.end && scheduler.started) {
+    log('set finished');
+    stopPlayback();
+  } else if (l && l.id !== landedId) {
     if (landedId !== null) log(`landed #${l.id} at cycle ${fmt(l.from)}`);
     landedId = l.id;
     timeline.prune(now()); // the scheduler only ever queries ahead of now()
@@ -188,26 +212,134 @@ function tick() {
   render();
 }
 
+// --- takes and sets -------------------------------------------------------
+// A take runs from start to stop (stop resets the clock to cycle 0). A set is a
+// saved take: see web/set.mjs.
+
+function currentSet(end = now()) {
+  return buildSet(history, end, {
+    startCps: take.startCps,
+    strudel: strudelVersion,
+    samples: SAMPLES,
+    savedAt: new Date().toISOString(),
+  });
+}
+
+// What "save" writes: the take in progress, or the one the last stop ended.
+function saveable() {
+  if (scheduler.started && now() > 0) return { name: take.name, set: currentSet() };
+  if (lastSet) return lastSet;
+  throw new Error('nothing to save: nothing has played yet');
+}
+
+// The server keeps a copy on disk of any take that has been edited.
+function autosave(end = now()) {
+  if (!scheduler.started || !take.dirty || end <= 0) return;
+  fetch('/autosave', { method: 'POST', body: JSON.stringify({ name: take.name, set: currentSet(end) }) }).catch(() => {});
+}
+
+function start() {
+  if (!scheduler.started) {
+    const stamp = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString();
+    take = { name: `set-${stamp.slice(0, 19).replace(/[T:]/g, '-')}`, startCps: scheduler.cps, dirty: take.dirty };
+  }
+  repl.start();
+}
+
+function stopPlayback() {
+  // a replayed set ends at its end marker, not at the tick that noticed it
+  const end = Math.min(now(), history.find((s) => s.end)?.from ?? Infinity);
+  if (scheduler.started && end > 0) {
+    lastSet = { name: take.name, set: currentSet(end) };
+    autosave(end);
+  }
+  // the last program that played stays as the base; everything queued is dropped
+  const keep = history.filter((s) => !s.end && s.from <= end).at(-1);
+  history = [...timeline.load([keep])];
+  landedId = keep.id;
+  take.dirty = false;
+  repl.stop();
+  report();
+}
+
+// Replace what is playing with a saved set and play it from cycle 0. Every
+// segment is compiled first, so a set that does not compile changes nothing.
+function loadSet(raw) {
+  return serial(async () => {
+    const { segments, endCycle } = parseSet(raw);
+    const segs = [];
+    for (const [i, s] of segments.entries()) {
+      let c;
+      try {
+        c = await compile(s.code);
+      } catch (err) {
+        throw new Error(`segment ${i + 1} (cycle ${s.from}): ${err?.message || err}`);
+      }
+      const contents = (await analyzeLayers(c.layers)).map((a) => a.content ?? null);
+      segs.push({ id: nextId++, from: s.from, code: s.code, note: s.note, pattern: c.pattern, cps: s.cps ?? c.cps, contents });
+    }
+    // a silent last segment marks where the set ends; tick() stops there
+    segs.push({ id: nextId++, from: endCycle, code: '', note: 'end of set', pattern: silence, contents: [], end: true });
+    if (scheduler.started) stopPlayback();
+    history = [...timeline.load(segs)];
+    landedId = segs[0].id;
+    take.dirty = false;
+    applyTempo();
+    if (raw.strudel && strudelVersion && raw.strudel !== strudelVersion) {
+      log(`warning: set was saved with Strudel ${raw.strudel}, this is ${strudelVersion}`);
+    }
+    // without a click in this tab the browser will not let audio start
+    const started = audioContext.state === 'running';
+    if (started) start();
+    log(`loaded set: ${segments.length} segments, ends at cycle ${fmt(endCycle)}${started ? '' : '; press start'}`);
+    report();
+    return { segments: segments.length, endCycle, started };
+  });
+}
+
 $('start').onclick = async () => {
   await audioContext.resume();
-  repl.start();
+  start();
 };
 $('stop').onclick = () => {
-  timeline.collapse(now());
-  pendingCps.length = 0;
-  repl.stop();
+  stopPlayback();
   log('stopped; queue cleared');
-  report();
+};
+$('save').onclick = () => {
+  try {
+    const { name, set } = saveable();
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([JSON.stringify(set, null, 2)], { type: 'application/json' }));
+    a.download = `${name}.json`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+    log(`saved ${name}.json (${set.segments.length} segments)`);
+  } catch (err) {
+    log(`save failed: ${err.message}`);
+  }
+};
+$('load').onchange = async (ev) => {
+  const file = ev.target.files[0];
+  ev.target.value = ''; // so picking the same file again fires
+  if (!file) return;
+  try {
+    // choosing a file counts as the click audio needs; do not wait forever if it does not
+    await Promise.race([audioContext.resume(), new Promise((r) => setTimeout(r, 500))]);
+    await loadSet(JSON.parse(await file.text()));
+  } catch (err) {
+    log(`load rejected: ${err?.message || err}`);
+  }
 };
 
 // Start from whatever the server last saw playing, so a reload keeps the song.
 const saved = await fetch('/state').then((r) => r.json()).catch(() => null);
+const strudelVersion = saved?.strudel;
 const initial = saved?.live?.code || DEFAULT_CODE;
 await serial(async () => {
   const { pattern, layers, cps } = await compile(initial);
   const contents = (await analyzeLayers(layers)).map((a) => a.content ?? null);
-  timeline.add({ id: nextId++, from: -Infinity, code: initial, pattern, contents });
-  if (cps !== undefined) scheduler.setCps(cps);
+  record(timeline.add({ id: nextId++, from: -Infinity, code: initial, pattern, cps, contents }));
+  applyTempo();
   // hand the timeline to the scheduler (compile already did via editPattern)
 });
 
@@ -219,6 +351,8 @@ events.onmessage = async (ev) => {
   try {
     if (msg.type === 'queue') result = { ok: true, ...(await queueEdit(msg)) };
     else if (msg.type === 'cancel') result = { ok: true, ...cancel(msg.id) };
+    else if (msg.type === 'save') result = { ok: true, ...saveable() };
+    else if (msg.type === 'load') result = { ok: true, ...(await loadSet(msg.set)) };
     else result = { ok: false, error: `unknown command ${msg.type}` };
   } catch (err) {
     result = { ok: false, error: String(err?.message || err) };
@@ -229,5 +363,6 @@ events.onmessage = async (ev) => {
 
 setInterval(tick, 50);
 setInterval(report, 500);
+setInterval(() => autosave(), 5000);
 report();
 render();

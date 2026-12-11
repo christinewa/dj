@@ -2,9 +2,10 @@
 // Relay between the dj CLI and the player page. No dependencies.
 //   page  <- GET /events (SSE)      commands
 //   page  -> POST /report, /result  state and command results
-//   cli   -> GET /state, POST /mark, /queue, /cancel
+//   cli   -> GET /state, POST /mark, /queue, /cancel, /save, /load
+// Saved sets are written to sets/.
 import http from 'node:http';
-import { readFile } from 'node:fs/promises';
+import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -12,6 +13,8 @@ const PORT = Number(process.env.DJ_PORT || 4321);
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const WEB = path.join(ROOT, 'web');
 const STRUDEL = path.join(ROOT, 'node_modules/@strudel/web/dist');
+const SETS = path.join(ROOT, 'sets');
+const strudel = JSON.parse(await readFile(path.join(STRUDEL, '../package.json'), 'utf8')).version;
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript' };
 
 let page = null; // the SSE response of the connected player tab
@@ -57,6 +60,14 @@ async function body(req) {
   return data ? JSON.parse(data) : {};
 }
 
+async function writeSet(name, set) {
+  if (!/^[\w.-]+$/.test(name) || name.startsWith('.')) throw new Error(`bad set name: ${name}`);
+  await mkdir(SETS, { recursive: true });
+  const file = path.join(SETS, name.endsWith('.json') ? name : `${name}.json`);
+  await writeFile(file, JSON.stringify(set, null, 2) + '\n');
+  return file;
+}
+
 async function serveFile(res, dir, rel) {
   const file = path.join(dir, rel);
   if (!file.startsWith(dir + path.sep)) return send(res, 403, { error: 'forbidden' });
@@ -99,7 +110,7 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, {});
     }
     if (route === 'GET /state') {
-      return send(res, 200, { ...state, connected: !!pageAlive(), cycle: cycleNow(), mark: freshMark() });
+      return send(res, 200, { ...state, strudel, connected: !!pageAlive(), cycle: cycleNow(), mark: freshMark() });
     }
     if (route === 'POST /mark') {
       mark = { cycle: cycleNow(), t: Date.now() };
@@ -113,6 +124,22 @@ const server = http.createServer(async (req, res) => {
     if (route === 'POST /cancel') {
       const { id } = await body(req);
       return send(res, 200, await ask({ type: 'cancel', id }));
+    }
+    if (route === 'POST /autosave') {
+      const { name, set } = await body(req);
+      await writeSet(name, set);
+      return send(res, 200, {});
+    }
+    if (route === 'POST /save') {
+      const { name } = await body(req);
+      const r = await ask({ type: 'save' });
+      if (!r.ok) return send(res, 200, r);
+      const file = await writeSet(name || r.name, r.set);
+      return send(res, 200, { ok: true, file, segments: r.set.segments.length, endCycle: r.set.endCycle });
+    }
+    if (route === 'POST /load') {
+      const { set } = await body(req);
+      return send(res, 200, await ask({ type: 'load', set }));
     }
     if (req.method === 'GET') {
       if (url.pathname === '/') return serveFile(res, WEB, 'index.html');

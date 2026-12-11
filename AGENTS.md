@@ -8,6 +8,7 @@ Strudel and queue it to land on a bar line while the music keeps playing.
 - `server.mjs`: relay, `npm start`, serves the player at http://localhost:4321.
 - `web/`: the player tab. It runs Strudel and owns the clock and the edit queue
   (`web/timeline.mjs` is the deterministic timing layer).
+  `web/set.mjs` is the saved-set format.
 - `bin/dj.mjs`: the CLI you use to read state and queue edits.
 - Prompt hook: `.claude/settings.json` (Claude Code) and `.codex/hooks.json` (Codex) both
   run `bin/dj.mjs mark --hook` when a prompt arrives. It stamps the cycle and prints the
@@ -55,6 +56,25 @@ Timing flags:
 - Only hard-cut when the user asks for a drop or a cut. Then land on an 8- or 16-bar
   boundary and set it up in the bar before (drop the kick, filter sweep or fill).
 - Say in the reply how long the transition takes and when it finishes.
+
+## Saving and replaying a set
+
+A set is one take, from start to stop: every program that landed and the cycle it
+landed on (`web/set.mjs` describes the JSON). Prompts, rejected edits and cancelled
+edits are not in it.
+
+- `node bin/dj.mjs save [name]` writes the take so far to `sets/<name>.json`. The
+  "save set" button in the player downloads the same file.
+- Any take that was edited is also autosaved to `sets/set-<start time>.json` every few
+  seconds and on stop. `sets/` is gitignored.
+- `node bin/dj.mjs load <file>` (or "load set" in the player) stops what is playing and
+  replays the set from cycle 0. A set with a program that does not compile is rejected
+  whole. If the reply says to press start, ask the user to: the tab needs a click first.
+- A loaded set is ordinary queue entries ending in an "end of set" marker, where
+  playback stops. To take over partway, `cancel all` and queue as usual; the result is
+  a new take and is saved as its own set.
+- With a long queue, `state` prints only the next 3 programs in full; `state --full`
+  prints all of them.
 
 ## Checks
 

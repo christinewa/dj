@@ -62,10 +62,10 @@ export function createTimeline({ Pattern, TimeSpan, Fraction }) {
       segs = segs.filter((s) => s.from >= live.from);
       return dropped;
     },
-    // Keep only the segment active at `cycle`, as the new base.
-    collapse(cycle) {
-      const live = activeAt(cycle);
-      if (live) segs = [{ ...live, from: -Infinity }];
+    // Replace everything with `list` (sorted by `from`); its first segment becomes the base.
+    load(list) {
+      segs = list.map((s, i) => (i ? s : { ...s, from: -Infinity }));
+      return segs;
     },
   };
 }
