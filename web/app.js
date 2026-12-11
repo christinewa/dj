@@ -1,6 +1,7 @@
 // Player page: runs Strudel, owns the clock and the edit queue.
-import { initStrudel, samples, Pattern, TimeSpan, Fraction } from '/strudel/index.mjs';
+import { initStrudel, samples, soundMap, Pattern, TimeSpan, Fraction } from '/strudel/index.mjs';
 import { createTimeline, resolveTarget } from '/timeline.mjs';
+import { lintEdit, analyzeLayers } from '/lint.mjs';
 
 const DEFAULT_CODE = `setcpm(120/4)
 $: s("bd*4")
@@ -12,6 +13,7 @@ const timeline = createTimeline({ Pattern, TimeSpan, Fraction });
 
 let pendingPattern = null; // pattern captured from the eval in flight
 let evalError = null;
+let capturedLayers = []; // each $: layer of the eval in flight, in source order
 let nextId = 1;
 let landedId = null;
 const pendingCps = []; // tempo changes waiting for their cycle: { from, cps }
@@ -41,6 +43,23 @@ const repl = await initStrudel({
   },
 });
 const scheduler = repl.scheduler;
+
+// The repl reassigns Pattern.prototype.p (what `$:` compiles to) on every eval.
+// Wrap each new version so the eval's layers are captured one by one for lint.
+{
+  let p = Pattern.prototype.p;
+  Object.defineProperty(Pattern.prototype, 'p', {
+    configurable: true,
+    get: () => p,
+    set(fn) {
+      p = function (id) {
+        const out = fn.call(this, id);
+        if (out === this) capturedLayers.push({ id, pattern: this }); // muted layers return silence
+        return out;
+      };
+    },
+  });
+}
 window.dj = { repl, timeline }; // for poking at from the console
 
 const now = () => scheduler.now();
@@ -50,13 +69,14 @@ const horizon = () => (scheduler.started ? scheduler.lastEnd : 0);
 async function compile(code) {
   pendingPattern = null;
   evalError = null;
+  capturedLayers = [];
   const cpsBefore = scheduler.cps;
   await repl.evaluate(code, false);
   const cps = scheduler.cps;
   if (cps !== cpsBefore) scheduler.setCps(cpsBefore); // tempo changes wait for their cycle too
   if (evalError) throw evalError;
   if (!pendingPattern) throw new Error('code did not produce a pattern');
-  return { pattern: pendingPattern, cps: cps !== cpsBefore ? cps : undefined };
+  return { pattern: pendingPattern, layers: capturedLayers, cps: cps !== cpsBefore ? cps : undefined };
 }
 
 // Evals must not overlap: they share pendingPattern.
@@ -69,19 +89,34 @@ const serial = (fn) => {
 
 function queueEdit({ code, spec, mark, note }) {
   return serial(async () => {
-    const { pattern, cps } = await compile(code);
-    const target = resolveTarget(spec, { now: now(), horizon: horizon(), mark });
-    // Dry-run the first cycle so a pattern that throws when played is rejected now.
-    const probe = Math.max(0, Math.ceil(target.from));
-    pattern.queryArc(probe, probe + 1);
-    const seg = timeline.add({ id: nextId++, from: target.from, code, note, pattern, cps });
+    const { pattern, layers, cps } = await compile(code);
+    let target = resolveTarget(spec, { now: now(), horizon: horizon(), mark });
+    // Deterministic checks (web/lint.mjs) against what plays just before it lands.
+    const base = timeline.activeAt(target.from - 1e-9);
+    const lint = await lintEdit({
+      code,
+      layers,
+      program: pattern,
+      from: target.from,
+      base: base && { code: base.code, contents: base.contents },
+      sounds: new Set(Object.keys(soundMap.get())),
+      phrase: spec.quantize > 0 ? spec.quantize : 4,
+    });
+    if (lint.errors.length) throw new Error(lint.errors.join('\n'));
+    // lint yields to the audio scheduler; if the target passed meanwhile, resolve again
+    if (target.from <= horizon()) target = resolveTarget(spec, { now: now(), horizon: horizon(), mark });
+    const seg = timeline.add({ id: nextId++, from: target.from, code, note, pattern, cps, contents: lint.contents });
     if (cps !== undefined) {
       if (seg.from <= horizon()) scheduler.setCps(cps);
       else pendingCps.push({ from: seg.from, cps });
     }
     log(`queued #${seg.id} for cycle ${fmt(seg.from)}${target.slipped ? ` (wanted ${target.wanted}, slipped)` : ''}`);
     report();
-    return { id: seg.id, from: seg.from, slipped: target.slipped, wanted: target.wanted, now: now() };
+    for (const w of lint.warnings) log(`warning #${seg.id}: ${w}`);
+    return {
+      id: seg.id, from: seg.from, slipped: target.slipped, wanted: target.wanted, now: now(),
+      warnings: lint.warnings, changes: lint.changes,
+    };
   });
 }
 
@@ -169,8 +204,9 @@ $('stop').onclick = () => {
 const saved = await fetch('/state').then((r) => r.json()).catch(() => null);
 const initial = saved?.live?.code || DEFAULT_CODE;
 await serial(async () => {
-  const { pattern, cps } = await compile(initial);
-  timeline.add({ id: nextId++, from: -Infinity, code: initial, pattern });
+  const { pattern, layers, cps } = await compile(initial);
+  const contents = (await analyzeLayers(layers)).map((a) => a.content ?? null);
+  timeline.add({ id: nextId++, from: -Infinity, code: initial, pattern, contents });
   if (cps !== undefined) scheduler.setCps(cps);
   // hand the timeline to the scheduler (compile already did via editPattern)
 });

@@ -92,6 +92,13 @@ try {
     const when = r.from <= r.now ? 'live now' : `lands at cycle ${f2(r.from)} (in ${f2(r.from - r.now)} bars)`;
     console.log(`queued #${r.id}: ${when}`);
     if (r.slipped) console.log(`NOTE: wanted cycle ${r.wanted} but it had already passed; slipped to the next phrase boundary.`);
+    for (const w of r.warnings ?? []) console.log(`WARNING: ${w}`);
+    if (r.changes) {
+      const { unchanged, added, removed } = r.changes;
+      console.log(`layers vs what plays before it: ${unchanged} unchanged, ${added.length} new or changed, ${removed.length} gone`);
+      for (const t of added) console.log(`  + ${t}`);
+      for (const t of removed) console.log(`  - ${t}`);
+    }
   } else if (cmd === 'cancel') {
     const id = args[0];
     if (!id) throw new Error('usage: dj cancel <id|all>');
