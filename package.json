@@ -1,0 +1,20 @@
+{
+  "name": "dj",
+  "version": "1.0.0",
+  "description": "",
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "start": "node server.mjs"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "@strudel/web": "^1.4.0"
+  },
+  "type": "module",
+  "bin": {
+    "dj": "bin/dj.mjs"
+  },
+  "private": true
+}
