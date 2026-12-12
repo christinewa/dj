@@ -297,6 +297,27 @@ function loadSet(raw) {
   });
 }
 
+// Start a new set from scratch: the take in progress is stopped (and autosaved if
+// edited), the queue is dropped and the program is replaced. Nothing of the old set
+// survives a reload, because the server only knows what this tab reports.
+const BLANK_CODE = `setcpm(120/4)
+$: silence`;
+function reset(code = BLANK_CODE) {
+  return serial(async () => {
+    const { pattern, layers, cps } = await compile(code); // a program that does not compile changes nothing
+    const contents = (await analyzeLayers(layers)).map((a) => a.content ?? null);
+    if (scheduler.started) stopPlayback();
+    const seg = { id: nextId++, from: -Infinity, code, pattern, cps: cps ?? 0.5, contents };
+    history = [...timeline.load([seg])];
+    landedId = seg.id;
+    take.dirty = false;
+    applyTempo();
+    log('reset: fresh set, press start');
+    report();
+    return { id: seg.id };
+  });
+}
+
 $('start').onclick = async () => {
   await audioContext.resume();
   start();
@@ -305,6 +326,7 @@ $('stop').onclick = () => {
   stopPlayback();
   log('stopped; queue cleared');
 };
+$('reset').onclick = () => reset().catch((err) => log(`reset failed: ${err?.message || err}`));
 $('save').onclick = () => {
   try {
     const { name, set } = saveable();
@@ -353,6 +375,7 @@ events.onmessage = async (ev) => {
     else if (msg.type === 'cancel') result = { ok: true, ...cancel(msg.id) };
     else if (msg.type === 'save') result = { ok: true, ...saveable() };
     else if (msg.type === 'load') result = { ok: true, ...(await loadSet(msg.set)) };
+    else if (msg.type === 'reset') result = { ok: true, ...(await reset(msg.code || undefined)) };
     else result = { ok: false, error: `unknown command ${msg.type}` };
   } catch (err) {
     result = { ok: false, error: String(err?.message || err) };

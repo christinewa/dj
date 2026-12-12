@@ -46,6 +46,10 @@ Timing flags:
 
 `node bin/dj.mjs cancel <id|all>` removes queued edits that have not landed.
 
+`node bin/dj.mjs reset` starts a fresh set: it stops the player (autosaving the old
+take if it was edited), drops the queue and replaces the program with silence
+(`--file F` to start from other code). Only run it when the user asks for a new set.
+
 ## Transitions
 
 - Size the transition to the change. Adding or tweaking one layer: one edit on the

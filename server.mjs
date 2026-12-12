@@ -137,6 +137,10 @@ const server = http.createServer(async (req, res) => {
       const file = await writeSet(name || r.name, r.set);
       return send(res, 200, { ok: true, file, segments: r.set.segments.length, endCycle: r.set.endCycle });
     }
+    if (route === 'POST /reset') {
+      const { code } = await body(req);
+      return send(res, 200, await ask({ type: 'reset', code }));
+    }
     if (route === 'POST /load') {
       const { set } = await body(req);
       return send(res, 200, await ask({ type: 'load', set }));

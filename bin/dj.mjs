@@ -12,6 +12,7 @@
 //   dj cancel <id|all>
 //   dj save [name]               write the set played so far to sets/<name>.json
 //   dj load <file>               replace what is playing with a saved set, from cycle 0
+//   dj reset [--file F]          stop, drop the queue, start a fresh set (silence, or the code in F)
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
@@ -71,7 +72,7 @@ try {
       // JSON and fails the hook on plain text like "[dj] ...". Claude Code reads the same shape.
       const lines = [];
       const out = (l) => lines.push(l);
-      out(`[dj] The music is live. This prompt arrived at cycle ${f2(s.cycle)}; "--in N" counts from there.`);
+      out(`[dj] The player is ${s.started ? 'playing' : 'stopped'}. This prompt arrived at cycle ${f2(s.cycle)}; "--in N" counts from there.`);
       out(`[dj] If this prompt asks for a musical change, queue it straight away with ${DJ} queue (see AGENTS.md). Current state:\n`);
       printState(s, out);
       console.log(JSON.stringify({
@@ -115,6 +116,11 @@ try {
     const r = await call('POST', '/load', { set: JSON.parse(readFileSync(args[0], 'utf8')) });
     if (!r.ok) throw new Error(`REJECTED, nothing changed: ${r.error}`);
     console.log(`loaded ${r.segments} segments, ends at cycle ${f2(r.endCycle)}. ${r.started ? 'Playing from cycle 0.' : 'Press start in the player tab.'}`);
+  } else if (cmd === 'reset') {
+    const code = opt('file') ? readFileSync(opt('file'), 'utf8').trim() : '';
+    const r = await call('POST', '/reset', { code });
+    if (!r.ok) throw new Error(`REJECTED, nothing changed: ${r.error}`);
+    console.log('reset: the old set is stopped (and autosaved if it was edited), the queue is empty. Press start in the player tab.');
   } else if (cmd === 'cancel') {
     const id = args[0];
     if (!id) throw new Error('usage: dj cancel <id|all>');
@@ -122,7 +128,7 @@ try {
     if (!r.ok) throw new Error(r.error);
     console.log(r.removed.length ? `cancelled ${r.removed.map((i) => '#' + i).join(', ')}` : 'nothing cancelled (unknown id, or it already landed)');
   } else {
-    console.log(readFileSync(new URL(import.meta.url), 'utf8').split('\n').slice(1, 14).map((l) => l.replace(/^\/\/ ?/, '')).join('\n'));
+    console.log(readFileSync(new URL(import.meta.url), 'utf8').split('\n').slice(1, 15).map((l) => l.replace(/^\/\/ ?/, '')).join('\n'));
   }
 } catch (err) {
   // The prompt hook must never block or add noise when the server is down.
