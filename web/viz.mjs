@@ -280,7 +280,7 @@ export function startViz({ source, canvas, codeEl, runway, onRows }) {
     // there, so it disappears behind it as the two close up; at the right edge a note
     // just slides into view.
     marks.forEach((m, i) => {
-      rctx.fillStyle = i === 0 ? '#FFB000' : INK;
+      rctx.fillStyle = INK;
       rctx.fillRect(m.x - 1, 0, 2, y + tick * 2);
       rctx.save();
       rctx.beginPath();
@@ -289,8 +289,9 @@ export function startViz({ source, canvas, codeEl, runway, onRows }) {
       rctx.fillText(m.s.note || `#${m.s.id}`, m.x + pad, 0);
       rctx.restore();
     });
-    // What is playing sits at the now line. The next marker pushes it out to the left.
-    rctx.fillStyle = '#FFFFFF';
+    // What is playing sits at the now line, in amber: it is the one thing on the line
+    // that is happening. The next marker pushes it out to the left.
+    rctx.fillStyle = '#FFB000';
     rctx.fillRect(0, 0, 2, y + tick * 2);
     const limit = marks[0] ? marks[0].x - pad : Infinity;
     rctx.fillText(nowNote, Math.min(pad, limit - rctx.measureText(nowNote).width), 0);
