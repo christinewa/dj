@@ -12,6 +12,11 @@ import { createMix, track, trackName, withMix, installDjmix, bakeable, bakeCode,
 import { createMixerUI } from './mixer-ui.mjs';
 
 const SAMPLES = 'github:tidalcycles/dirt-samples';
+// A take from the live player asks its own server for samples (web/samples), which
+// nobody else can reach. samples.json says where the same files live in public
+// (name -> URL); a name it does not list is looked for in samples/ beside the page.
+const LOCAL_SAMPLE = /https?:\/\/(?:localhost|127\.0\.0\.1):\d+\/samples\/([\w.-]+)/g;
+const publicSamples = await fetch('./samples.json').then((r) => (r.ok ? r.json() : {})).catch(() => ({}));
 const $ = (id) => document.getElementById(id);
 const timeline = createTimeline({ Pattern, TimeSpan, Fraction });
 
@@ -139,6 +144,7 @@ function loadSet(raw, title) {
     const { segments, endCycle } = parseSet(raw);
     const segs = [];
     for (const [i, s] of segments.entries()) {
+      s.code = s.code.replace(LOCAL_SAMPLE, (_, file) => publicSamples[file] ?? `samples/${file}`);
       const c = await compile(s.code);
       const contents = (await analyzeLayers(c.layers)).map((a) => a.content ?? null);
       segs.push({ id: i + 1, from: s.from, code: s.code, note: s.note, pattern: c.pattern, layers: c.layers, cps: s.cps ?? c.cps, contents });
@@ -237,10 +243,12 @@ async function openNamed() {
   const entry = index.find((e) => e.name === want) ?? index[0];
   if (!entry) return;
   try {
+    say('loading…');
     const raw = await fetch(`./sets/${entry.name}.json`).then((r) => r.json());
     await loadSet(raw, raw.title ?? entry.title);
+    say('load set');
   } catch (err) {
-    console.error(`could not load ${entry.title}: ${err?.message || err}`);
+    say(`could not load ${entry.title}: ${err?.message || err}`, true);
   }
 }
 

@@ -21,7 +21,7 @@ const INDEX = path.join(SETS, 'index.json');
 const DIST = path.join(SHARE, 'dist');
 const BASE = `http://127.0.0.1:${process.env.DJ_PORT || 4321}`;
 
-const LOCAL_SAMPLES = /https?:\/\/(?:localhost|127\.0\.0\.1):\d+\/samples\//g;
+const LOCAL_SAMPLE = /https?:\/\/(?:localhost|127\.0\.0\.1):\d+\/samples\/([\w.-]+)/g;
 
 const [cmd, ...args] = process.argv.slice(2);
 const VALUED = ['title', 'file'];
@@ -63,11 +63,15 @@ function build() {
   const strudel = path.join(ROOT, 'node_modules/@strudel/web/dist');
   cpSync(strudel, path.join(DIST, 'strudel'), { recursive: true, filter: (src) => path.basename(src) !== 'index.js' });
   cpSync(SETS, path.join(DIST, 'sets'), { recursive: true });
-  // only the local samples (web/samples) that a shared set plays
+  // Samples a shared set loads from the local player (web/samples). The page plays the
+  // ones listed in share/samples.json from their public home; any other is published
+  // beside the page, so it has to be committed.
+  cpSync(path.join(SHARE, 'samples.json'), path.join(DIST, 'samples.json'));
+  const known = JSON.parse(readFileSync(path.join(SHARE, 'samples.json'), 'utf8'));
   const used = new Set();
   for (const e of readIndex()) {
     const set = JSON.parse(readFileSync(path.join(SETS, `${e.name}.json`), 'utf8'));
-    for (const seg of set.segments) for (const m of seg.code.matchAll(/['"`]samples\/([\w.-]+)['"`]/g)) used.add(m[1]);
+    for (const seg of set.segments) for (const m of seg.code.matchAll(LOCAL_SAMPLE)) if (!known[m[1]]) used.add(m[1]);
   }
   for (const f of used) cpSync(path.join(ROOT, 'web/samples', f), path.join(DIST, 'samples', f));
   return readIndex();
@@ -82,8 +86,6 @@ if (import.meta.url === `file://${process.argv[1]}`) {
       if (opt('file')) {
         set = JSON.parse(readFileSync(opt('file'), 'utf8'));
         parseSet(set);
-        // samples the take loaded from the local player are published beside the page
-        set.segments = set.segments.map((seg) => ({ ...seg, code: seg.code.replace(LOCAL_SAMPLES, 'samples/') }));
       } else {
         const s = await fetch(`${BASE}/state`, { signal: AbortSignal.timeout(5000) }).then((r) => r.json());
         if (!s.live?.code) throw new Error('nothing is playing: open the player, or pass --file <set.json>');

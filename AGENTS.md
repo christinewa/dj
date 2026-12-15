@@ -167,8 +167,13 @@ not give it a look of its own: what changes in `web/` is what gets shared. `bin/
   as `mix`: the page's sliders start there and each listener can move them. The code
   stays as written and the live sliders are not touched.
 - `node bin/share.mjs add <name> --file sets/x.json` publishes a whole saved take, played
-  once. A saved take does not carry the mixer. Samples it loaded from
-  `http://localhost:4321/samples/` are published with it.
+  once. A saved take does not carry the mixer.
+- Samples a set loads from `http://localhost:4321/samples/` exist only on this machine.
+  `share/samples.json` maps a local file name to the public URL of the same file (the
+  `orbit*` piano notes are Salamander samples hosted by Tone.js); the page plays those
+  from there, for published sets and for files opened with "load set". Add to the map
+  rather than publishing audio. A sample with no public home has to be committed in
+  `web/samples/` to be heard: ask the user first.
 - `node bin/share.mjs build` writes the site to `share/dist` (gitignored): deploy that
   folder to any static host. `list` and `remove <name>` manage `share/sets/`.
 - The page opens the first set in `share/sets/index.json`; a link ending in `#<name>`
