@@ -89,8 +89,7 @@ function locations(hap) {
 // source: { now(), started(), live(), queued() } from the player.
 // onRows([{ el, name }]): called when the code rows are rebuilt, so the mixer can
 // put its marks on them. name is the row's track, or null.
-// nextEl, afterEl: where the queue line says in words what lands next, and after that.
-export function startViz({ source, canvas, codeEl, runway, nextEl, afterEl, onRows }) {
+export function startViz({ source, canvas, codeEl, runway, onRows }) {
   const views = new WeakMap(); // segment -> what we know about drawing it
   const held = new Map();
   const ctx = canvas.getContext('2d');
@@ -244,12 +243,14 @@ export function startViz({ source, canvas, codeEl, runway, nextEl, afterEl, onRo
     v.els.hot = hot;
   }
 
-  // The queue as one thin line: bar ticks, a marker per queued edit sliding toward the
-  // line at the left edge (now), and beside it the next edit's note. When it lands is
-  // read off the line, not spelled out.
-  let nextText = null;
-  let afterText = null;
-  function drawRunway(queued, c) {
+  // The queue, across the bottom: a thin line of the next bars with "now" at the left
+  // edge. Each queued edit is a marker that slides toward it, carrying its note. When
+  // it lands, its note stays at the left edge as what is playing, until the next one
+  // arrives and pushes it out.
+  let nowNote = '';
+  function drawRunway(queued, c, live) {
+    if (live.from === -Infinity && !live.note) nowNote = ''; // the start of a set
+    else if (live.note && !/^baked /.test(live.note)) nowNote = live.note; // a bake keeps the title
     const w = runway.clientWidth;
     const h = runway.clientHeight;
     const dpr = window.devicePixelRatio || 1;
@@ -258,31 +259,41 @@ export function startViz({ source, canvas, codeEl, runway, nextEl, afterEl, onRo
       runway.height = Math.round(h * dpr);
     }
     const bar = w / RUNWAY_BARS;
-    const mid = Math.round(h / 2);
+    const fs = h * 0.36; // the notes' type size
+    const y = Math.round(h * 0.78); // the line
+    const tick = h * 0.1;
+    const pad = fs * 0.6;
     rctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     rctx.clearRect(0, 0, w, h);
     rctx.fillStyle = LINE;
-    rctx.fillRect(0, mid - 1, w, 2);
+    rctx.fillRect(0, y - 1, w, 2);
     for (let b = Math.ceil(c - EPS); b <= c + RUNWAY_BARS; b++) {
       const phrase = b % 4 === 0;
       rctx.fillStyle = phrase ? '#8A8A96' : '#4A4A56';
-      rctx.fillRect((b - c) * bar, mid - (phrase ? h * 0.3 : h * 0.15), 1, phrase ? h * 0.6 : h * 0.3);
+      rctx.fillRect((b - c) * bar, y - (phrase ? tick * 2 : tick), 1, phrase ? tick * 4 : tick * 2);
     }
-    queued.forEach((s, i) => {
-      if (s.from - c > RUNWAY_BARS) return;
+    rctx.textBaseline = 'top';
+    rctx.textAlign = 'left';
+    rctx.font = `${fs}px ui-monospace, Menlo, monospace`;
+    const marks = queued.filter((s) => s.from - c <= RUNWAY_BARS).map((s) => ({ s, x: (s.from - c) * bar }));
+    // Notes are never shortened. A note that would run into the next marker is cut off
+    // there, so it disappears behind it as the two close up; at the right edge a note
+    // just slides into view.
+    marks.forEach((m, i) => {
       rctx.fillStyle = i === 0 ? '#FFB000' : INK;
-      rctx.fillRect((s.from - c) * bar - 1, 0, 2, h);
+      rctx.fillRect(m.x - 1, 0, 2, y + tick * 2);
+      rctx.save();
+      rctx.beginPath();
+      rctx.rect(0, 0, (marks[i + 1] ? marks[i + 1].x : w) - pad, h);
+      rctx.clip();
+      rctx.fillText(m.s.note || `#${m.s.id}`, m.x + pad, 0);
+      rctx.restore();
     });
+    // What is playing sits at the now line. The next marker pushes it out to the left.
     rctx.fillStyle = '#FFFFFF';
-    rctx.fillRect(0, 0, 2, h);
-
-    const first = queued[0];
-    const next = first ? `#${first.id}${first.note ? ` ${first.note}` : ''}` : '';
-    const rest = queued.slice(1, 3).map((s) => `#${s.id}`);
-    if (queued.length > 3) rest.push(`+${queued.length - 3} more`);
-    const after = rest.join('   ');
-    if (nextEl && next !== nextText) nextEl.textContent = nextText = next;
-    if (afterEl && after !== afterText) afterEl.textContent = afterText = after;
+    rctx.fillRect(0, 0, 2, y + tick * 2);
+    const limit = marks[0] ? marks[0].x - pad : Infinity;
+    rctx.fillText(nowNote, Math.min(pad, limit - rctx.measureText(nowNote).width), 0);
   }
 
   // The code column never changes size. What does not fit fades out at the edge.
@@ -335,7 +346,7 @@ export function startViz({ source, canvas, codeEl, runway, nextEl, afterEl, onRo
     shown = v;
     drawDial(v, c);
     lightCode(v, c);
-    drawRunway(queued, c);
+    drawRunway(queued, c, seg);
   }
   requestAnimationFrame(frame);
 }

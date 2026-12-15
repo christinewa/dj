@@ -72,11 +72,8 @@
       .pitem.sel { background: #24242c; }
       .pitem i { flex: none; width: 0.7vw; height: 0.7vw; border-radius: 50%; }
       .pitem small { color: #8a8a96; font-size: 0.8em; }
-      /* the queue: one thin line, and in words what lands next */
-      #queue { flex: none; display: flex; align-items: center; gap: 1vw; font-size: 0.85vw; color: #8a8a96; white-space: nowrap; }
-      #runway { flex: 1; min-width: 0; height: 1.4vw; }
-      #next { max-width: 45%; overflow: hidden; text-overflow: ellipsis; color: #ffb000; }
-      #next:empty, #after:empty { display: none; }
+      /* the queue: a thin line across the bottom; edits slide in along it with their notes */
+      #runway { flex: none; display: block; width: 100%; height: 2.9vw; }
       /* controls: shown while stopped, otherwise only when pointed at */
       #bar { position: fixed; left: 0; right: 0; bottom: 0; display: flex; gap: 10px; align-items: center; padding: 8px 12px; background: #131318; font-size: 12px; opacity: 0; transition: opacity 0.2s; }
       #bar:hover, #bar:focus-within, body.stopped #bar { opacity: 1; }
@@ -105,7 +102,7 @@
         <div id="mixfoot"></div>
       </section>
       </div>
-      <div id="queue"><span>queue</span><canvas id="runway"></canvas><span id="next"></span><span id="after"></span></div>
+      <canvas id="runway"></canvas>
     </main>
     <!-- Cmd-K: open a track's mixer by name -->
     <div id="palette" hidden></div>

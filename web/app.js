@@ -220,7 +220,7 @@ const vizSource = {
   queued: () => timeline.segments().filter((s) => s.from > vizSource.now()),
 };
 window.dj.vizSource = vizSource;
-startViz({ source: vizSource, canvas: $('dial'), codeEl: $('code'), runway: $('runway'), nextEl: $('next'), afterEl: $('after'), onRows: (rows) => mixerUI.attach(rows) });
+startViz({ source: vizSource, canvas: $('dial'), codeEl: $('code'), runway: $('runway'), onRows: (rows) => mixerUI.attach(rows) });
 
 function tick() {
   applyTempo();
