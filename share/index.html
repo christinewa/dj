@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>dj</title>
+    <style>
+      /* --u is the unit everything is sized in: 1vw on a wide screen, larger on a phone */
+      :root { --u: 1vw; }
+      html, body { height: 100%; margin: 0; background: #0b0b0e; color: #ededf2; font-family: ui-monospace, 'SF Mono', Menlo, monospace; }
+      #screen { display: flex; flex-direction: column; gap: calc(1.6 * var(--u)); height: 100vh; height: 100dvh; box-sizing: border-box; padding: calc(2.5 * var(--u)); overflow: hidden; }
+      #stage { flex: 1; min-height: 0; display: flex; gap: calc(3 * var(--u)); align-items: center; }
+      #deck { position: relative; flex: none; height: min(100%, 28vw); aspect-ratio: 1; }
+      #dial { display: block; width: 100%; height: 100%; }
+      #toggle { position: absolute; left: 50%; top: 50%; width: 18%; aspect-ratio: 1; transform: translate(-50%, -50%); padding: 0; border: 0; border-radius: 50%; background: none; color: #ededf2; cursor: pointer; }
+      #toggle:hover, #toggle:focus-visible { color: #ffb000; outline: none; }
+      body.stopped #toggle { color: #ffb000; }
+      #toggle svg { display: block; width: 100%; height: 100%; fill: currentColor; }
+      #toggle .pause, body.stopped #toggle .play { display: block; }
+      #toggle .play, body.stopped #toggle .pause { display: none; }
+      #side { flex: 1; min-width: 0; height: 100%; display: flex; flex-direction: column; gap: calc(1.6 * var(--u)); }
+      #head { flex: none; display: flex; align-items: baseline; gap: calc(1.5 * var(--u)); }
+      #title { margin: 0; font-size: calc(1.9 * var(--u)); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      #status { margin: 0; font-size: calc(0.95 * var(--u)); color: #8a8a96; white-space: nowrap; }
+      #code { position: relative; --top: 0px; --bottom: 0px;
+        mask-image: linear-gradient(to bottom, transparent, #000 var(--top), #000 calc(100% - var(--bottom)), transparent);
+        flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: none; display: flex; flex-direction: column; gap: calc(0.9 * var(--u)); font-size: calc(1.15 * var(--u)); line-height: 1.45; }
+      #code::-webkit-scrollbar { display: none; }
+      #code.cut-top { --top: calc(4 * var(--u)); }
+      #code.cut-bottom { --bottom: calc(5 * var(--u)); }
+      .row { position: relative; flex: none; padding-left: calc(1.8 * var(--u)); color: #8a8a96; }
+      .src { white-space: pre-wrap; overflow-wrap: anywhere; }
+      .row.layer { color: #b4b4be; }
+      .lamp { position: absolute; left: 0; top: 0.36em; width: calc(0.9 * var(--u)); height: calc(0.9 * var(--u)); box-sizing: border-box; border: 2px solid var(--c); border-radius: 50%; }
+      .lamp.on { background: var(--c); }
+      .tok { color: #ededf2; border-radius: 0.2em; }
+      .tok.on { background: var(--c, #ededf2); color: #0b0b0e; }
+      #queue { flex: none; display: flex; align-items: center; gap: var(--u); font-size: calc(0.85 * var(--u)); color: #8a8a96; white-space: nowrap; }
+      #queue[hidden] { display: none; }
+      #runway { flex: 1; min-width: 0; height: calc(1.4 * var(--u)); }
+      #next { max-width: 45%; overflow: hidden; text-overflow: ellipsis; color: #ffb000; }
+      #next:empty, #after:empty { display: none; }
+      #foot { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: calc(0.5 * var(--u)) calc(1.6 * var(--u)); font-size: calc(0.85 * var(--u)); color: #8a8a96; }
+      #sets { display: flex; flex-wrap: wrap; gap: calc(0.5 * var(--u)) calc(1.4 * var(--u)); }
+      #sets a { color: #b4b4be; text-decoration: none; border-bottom: 1px solid #2a2a33; }
+      #sets a:hover, #sets a.cur { color: #ffb000; border-color: #ffb000; }
+      #open { margin-left: auto; cursor: pointer; }
+      #open:hover, #open:focus-within { color: #ededf2; }
+      #file { position: absolute; width: 1px; height: 1px; opacity: 0; }
+      /* a phone held upright: the wheel on top, the code under it */
+      @media (max-aspect-ratio: 1/1) {
+        :root { --u: 2.9vw; }
+        #stage { flex-direction: column; align-items: stretch; }
+        #deck { height: auto; width: min(78vw, 42vh); align-self: center; }
+        #side { height: auto; min-height: 0; }
+        #head { flex-direction: column; gap: calc(0.3 * var(--u)); }
+      }
+    </style>
+  </head>
+  <body class="stopped">
+    <main id="screen">
+      <div id="stage">
+        <div id="deck">
+          <canvas id="dial"></canvas>
+          <button id="toggle" aria-label="play or pause">
+            <svg viewBox="0 0 100 100">
+              <path class="play" d="M40 30 L72 50 L40 70 Z" />
+              <path class="pause" d="M35 31 h10 v38 h-10 Z M55 31 h10 v38 h-10 Z" />
+            </svg>
+          </button>
+        </div>
+        <section id="side">
+          <div id="head">
+            <h1 id="title"></h1>
+            <p id="status">loading…</p>
+          </div>
+          <div id="code"></div>
+        </section>
+      </div>
+      <div id="queue" hidden><span>next</span><canvas id="runway"></canvas><span id="next"></span><span id="after"></span></div>
+      <footer id="foot">
+        <nav id="sets"></nav>
+        <label id="open">open a set file<input id="file" type="file" accept=".json,application/json" /></label>
+      </footer>
+    </main>
+    <script type="module" src="./player.js"></script>
+  </body>
+</html>

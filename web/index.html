@@ -3,20 +3,123 @@
   <head>
     <meta charset="utf-8" />
     <title>dj</title>
+    <style>
+      html, body { height: 100%; margin: 0; background: #0b0b0e; color: #ededf2; font-family: ui-monospace, 'SF Mono', Menlo, monospace; }
+      /* the wheel and the code side by side, the queue across the whole width underneath */
+      #screen { display: flex; flex-direction: column; gap: 1.6vw; height: 100vh; box-sizing: border-box; padding: 2.5vw; overflow: hidden; }
+      #stage { flex: 1; min-height: 0; display: flex; gap: 3vw; align-items: center; }
+      #deck { position: relative; flex: none; height: min(100%, 28vw); aspect-ratio: 1; }
+      #dial { display: block; width: 100%; height: 100%; }
+      /* play / pause, in the hub of the dial (inside the innermost ring) */
+      #toggle { position: absolute; left: 50%; top: 50%; width: 18%; aspect-ratio: 1; transform: translate(-50%, -50%); padding: 0; border: 0; border-radius: 50%; background: none; color: #ededf2; cursor: pointer; }
+      #toggle:hover, #toggle:focus-visible { color: #ffb000; outline: none; }
+      #toggle svg { display: block; width: 100%; height: 100%; fill: currentColor; }
+      #toggle .pause, body.stopped #toggle .play { display: block; }
+      #toggle .play, body.stopped #toggle .pause { display: none; }
+      #side { flex: 1; min-width: 0; height: 100%; display: flex; flex-direction: column; gap: 1.6vw; }
+      /* the type never changes size: lines that do not fit fade out at the edge */
+      #code { position: relative; --top: 0px; --bottom: 0px;
+        mask-image: linear-gradient(to bottom, transparent, #000 var(--top), #000 calc(100% - var(--bottom)), transparent);
+        flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: none; display: flex; flex-direction: column; gap: 0.9vw; font-size: 1.15vw; line-height: 1.45; }
+      #code::-webkit-scrollbar { display: none; }
+      #code.cut-top { --top: 4vw; }
+      #code.cut-bottom { --bottom: 5vw; }
+      /* a row: the code on the left, the track's mixer marks on the right, its sliders underneath when open */
+      .row { position: relative; flex: none; padding-left: 1.8vw; color: #8a8a96; display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 1.2vw; align-items: start; }
+      .src { white-space: pre-wrap; overflow-wrap: anywhere; }
+      .row.muted .src, .row.muted .lamp { opacity: 0.45; }
+      .row.open { background: #131318; box-shadow: 0 0 0 0.45vw #131318; border-radius: 0.2vw; }
+      .row.layer { color: #b4b4be; }
+      .lamp { position: absolute; left: 0; top: 0.36em; width: 0.9vw; height: 0.9vw; box-sizing: border-box; border: 2px solid var(--c); border-radius: 50%; }
+      .lamp.on { background: var(--c); }
+      .tok { color: #ededf2; border-radius: 0.2em; }
+      .tok.on { background: var(--c, #ededf2); color: #0b0b0e; }
+      /* mixer (web/mixer-ui.mjs). A mark is a centre-zero bar: empty means the setting is as written. */
+      #mixhead { flex: none; display: flex; justify-content: flex-end; gap: 0.7vw; margin-bottom: -0.9vw; font-size: 0.7vw; letter-spacing: 0.08em; color: #8a8a96; }
+      #mixhead span { width: 3.6vw; text-align: center; }
+      #mixhead span:last-child { width: 2.6vw; }
+      #mixfoot { flex: none; display: flex; flex-direction: column; gap: 0.9vw; margin-top: -0.6vw; padding-top: 0.8vw; border-top: 1px solid #1f1f27; font-size: 1.15vw; line-height: 1.45; }
+      .marks { display: flex; gap: 0.7vw; align-items: center; margin: 0; padding: 0.4vw 0; border: 0; background: none; color: #ededf2; font: inherit; cursor: pointer; }
+      .marks:focus-visible, .acts button:focus-visible { outline: 2px solid #ffb000; outline-offset: 3px; }
+      .mark { position: relative; width: 3.6vw; height: 0.9vw; }
+      .mark::before { content: ''; position: absolute; left: 0; right: 0; top: calc(50% - 1px); height: 2px; background: #2a2a33; }
+      .mark::after { content: ''; position: absolute; left: calc(50% - 1px); top: 15%; width: 2px; height: 70%; background: #4a4a56; }
+      .mark.none::before, .mark.none::after { display: none; }
+      .mark i { position: absolute; z-index: 1; top: 22%; height: 56%; border-radius: 1px; background: var(--c); }
+      .flag { width: 2.6vw; font-size: 0.75vw; text-align: left; }
+      .panel { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 0.6vw; padding: 0.5vw 0 0.2vw; font-size: 0.85vw; line-height: 1.4; color: #b4b4be; }
+      .ctls { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1vw; }
+      .ctl { display: flex; flex-direction: column; gap: 0.15vw; padding: 0.35vw 0.5vw; border-radius: 0.3vw; }
+      .ctl.cur { background: #202028; }
+      .ctl output { color: #8a8a96; }
+      .ctl.moved output { color: #ededf2; }
+      .ctl input { -webkit-appearance: none; appearance: none; width: 100%; height: 3px; margin: 0.55vw 0; border-radius: 2px; cursor: pointer; outline: none;
+        background: linear-gradient(to right, #2a2a33 var(--a), var(--c) var(--a), var(--c) var(--b), #2a2a33 var(--b)); }
+      .ctl input::-webkit-slider-thumb { -webkit-appearance: none; width: 0.9vw; height: 0.9vw; border: 0; border-radius: 50%; background: #5a5a68; }
+      .ctl input::-moz-range-thumb { width: 0.9vw; height: 0.9vw; border: 0; border-radius: 50%; background: #5a5a68; }
+      .ctl.moved input::-webkit-slider-thumb { background: #ededf2; }
+      .ctl.moved input::-moz-range-thumb { background: #ededf2; }
+      .acts { display: flex; flex-wrap: wrap; gap: 0.5vw 1vw; align-items: center; padding-left: 0.5vw; color: #8a8a96; }
+      .acts button { font: inherit; padding: 0.15vw 0.6vw; border: 1px solid #2a2a33; border-radius: 0.3vw; background: none; color: #b4b4be; cursor: pointer; }
+      .acts button.on { background: #ededf2; color: #0b0b0e; }
+      kbd { font: inherit; font-size: 0.9em; padding: 0 0.35vw; border: 1px solid #3a3a46; border-radius: 0.25vw; color: #ededf2; }
+      .acts button.on kbd { color: inherit; }
+      #palette { position: fixed; z-index: 10; left: 50%; top: 16vh; transform: translateX(-50%); width: 36vw; min-width: 320px; overflow: hidden; background: #131318; border: 1px solid #2a2a33; border-radius: 0.8vw; box-shadow: 0 2vw 5vw rgba(0, 0, 0, 0.6); font-size: 1.05vw; }
+      #palette[hidden] { display: none; }
+      #palette input { box-sizing: border-box; width: 100%; padding: 0.9vw 1vw; border: 0; border-bottom: 1px solid #2a2a33; background: none; color: #ededf2; font: inherit; outline: none; caret-color: #ffb000; }
+      #palette p { margin: 0; padding: 0.7vw 1vw; color: #8a8a96; }
+      .pitem { display: flex; gap: 0.8vw; align-items: baseline; width: 100%; padding: 0.5vw 1vw; border: 0; background: none; color: #ededf2; font: inherit; text-align: left; cursor: pointer; }
+      .pitem.sel { background: #24242c; }
+      .pitem i { flex: none; width: 0.7vw; height: 0.7vw; border-radius: 50%; }
+      .pitem small { color: #8a8a96; font-size: 0.8em; }
+      /* the queue: one thin line, and in words what lands next */
+      #queue { flex: none; display: flex; align-items: center; gap: 1vw; font-size: 0.85vw; color: #8a8a96; white-space: nowrap; }
+      #runway { flex: 1; min-width: 0; height: 1.4vw; }
+      #next { max-width: 45%; overflow: hidden; text-overflow: ellipsis; color: #ffb000; }
+      #next:empty, #after:empty { display: none; }
+      /* controls: shown while stopped, otherwise only when pointed at */
+      #bar { position: fixed; left: 0; right: 0; bottom: 0; display: flex; gap: 10px; align-items: center; padding: 8px 12px; background: #131318; font-size: 12px; opacity: 0; transition: opacity 0.2s; }
+      #bar:hover, #bar:focus-within, body.stopped #bar { opacity: 1; }
+      body.stopped #screen { padding-bottom: calc(2.5vw + 40px); }
+      #bar button, #bar input { font: inherit; }
+      #status { margin: 0; color: #b4b4be; }
+      #logbox { margin-left: auto; position: relative; }
+      #log { position: absolute; right: 0; bottom: 100%; width: 60vw; max-height: 50vh; overflow: auto; margin: 0 0 8px; padding: 10px; background: #131318; border: 1px solid #2a2a33; white-space: pre-wrap; }
+    </style>
   </head>
-  <body>
-    <button id="start">start</button>
-    <button id="stop">stop</button>
-    <button id="reset">new set</button>
-    <button id="save">save set</button>
-    <label>load set <input id="load" type="file" accept=".json,application/json" /></label>
-    <p id="status">loading…</p>
-    <h3>playing now</h3>
-    <pre id="live"></pre>
-    <h3>queue</h3>
-    <pre id="queue"></pre>
-    <h3>log</h3>
-    <pre id="log"></pre>
+  <body class="stopped">
+    <main id="screen">
+      <div id="stage">
+      <div id="deck">
+        <canvas id="dial"></canvas>
+        <button id="toggle" aria-label="play or pause">
+          <svg viewBox="0 0 100 100">
+            <path class="play" d="M40 30 L72 50 L40 70 Z" />
+            <path class="pause" d="M35 31 h10 v38 h-10 Z M55 31 h10 v38 h-10 Z" />
+          </svg>
+        </button>
+      </div>
+      <section id="side">
+        <div id="mixhead"><span>VOL</span><span>FILTER</span><span>REVERB</span><span>DELAY</span><span></span></div>
+        <div id="code"></div>
+        <div id="mixfoot"></div>
+      </section>
+      </div>
+      <div id="queue"><span>queue</span><canvas id="runway"></canvas><span id="next"></span><span id="after"></span></div>
+    </main>
+    <!-- Cmd-K: open a track's mixer by name -->
+    <div id="palette" hidden></div>
+    <footer id="bar">
+      <button id="stop">stop</button>
+      <button id="reset">new set</button>
+      <button id="save">save set</button>
+      <label>load set <input id="load" type="file" accept=".json,application/json" /></label>
+      <p id="status">loading…</p>
+      <details id="logbox">
+        <summary>log</summary>
+        <pre id="log"></pre>
+      </details>
+    </footer>
     <script type="module" src="/app.js"></script>
   </body>
 </html>

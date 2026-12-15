@@ -137,6 +137,10 @@ const server = http.createServer(async (req, res) => {
       const file = await writeSet(name || r.name, r.set);
       return send(res, 200, { ok: true, file, segments: r.set.segments.length, endCycle: r.set.endCycle });
     }
+    if (route === 'POST /bake') {
+      const { track } = await body(req);
+      return send(res, 200, await ask({ type: 'bake', track }));
+    }
     if (route === 'POST /reset') {
       const { code } = await body(req);
       return send(res, 200, await ask({ type: 'reset', code }));
@@ -157,5 +161,5 @@ const server = http.createServer(async (req, res) => {
 });
 
 server.listen(PORT, '127.0.0.1', () => {
-  console.log(`dj: open http://localhost:${PORT} and press start`);
+  console.log(`dj: open http://localhost:${PORT} and press play`);
 });

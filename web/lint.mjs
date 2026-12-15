@@ -133,10 +133,27 @@ export async function analyzeLayers(layers) {
 // code: the new program. layers: [{ pattern }] as the repl registered them, in order.
 // program: the stacked pattern. from: cycle it lands on. base: { code, contents } of
 // what plays just before it. sounds: names the player can play (skip check if empty).
-export async function lintEdit({ code, layers, program, from, base, sounds, phrase = 4 }) {
+// mixed: names of tracks the user has set by hand in the mixer.
+export async function lintEdit({ code, layers, program, from, base, sounds, phrase = 4, mixed = [] }) {
   const errors = [];
   const warnings = [];
   const blocks = splitBlocks(code);
+
+  // Tracks are named so the mixer can follow them from one program to the next.
+  const seen = new Set();
+  for (const b of blocks) {
+    if (b.label.includes('$')) {
+      errors.push(`unnamed layer \`${short(b.text)}\`: write \`name: ...\` instead of \`$: ...\` (e.g. \`bass:\`, \`kick:\`) so the mixer can follow it`);
+    } else if (/^S./.test(b.label)) {
+      errors.push(`track name "${b.label}" starts with S, which Strudel reads as "solo": use lowercase names`);
+    } else if (seen.has(b.label)) {
+      errors.push(`two tracks are named "${b.label}": Strudel would play only the last one`);
+    }
+    seen.add(b.label);
+  }
+  for (const name of mixed) {
+    if (!seen.has(name)) warnings.push(`track "${name}" has the user's mixer settings, but this edit has no track by that name`);
+  }
   const texts = blocks.length === layers.length ? blocks.map((b) => b.text) : null;
   const name = (i) => (texts ? `layer ${i + 1} \`${short(texts[i])}\`` : `layer ${i + 1}`);
   const units = parseDirectives(code);

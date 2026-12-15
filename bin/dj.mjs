@@ -13,8 +13,10 @@
 //   dj save [name]               write the set played so far to sets/<name>.json
 //   dj load <file>               replace what is playing with a saved set, from cycle 0
 //   dj reset [--file F]          stop, drop the queue, start a fresh set (silence, or the code in F)
+//   dj bake <track>              write a track's mixer settings into the code, reset its sliders
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { describeMix, settingsLiteral } from '../web/mix.mjs';
 
 const BASE = `http://127.0.0.1:${process.env.DJ_PORT || 4321}`;
 const DJ = `node ${fileURLToPath(import.meta.url)}`;
@@ -49,6 +51,8 @@ function printState(s, out = console.log) {
   if (!s.connected) return;
   if (s.mark) out(`last prompt arrived at cycle ${f2(s.mark.cycle)}`);
   out(`\n--- playing now (#${s.live?.id}) ---\n${s.live?.code ?? ''}`);
+  const mix = describeMix(s.mix, s.mixLog);
+  if (mix) out(`\n--- mixer (set by hand by the user, applied on top of the code; read-only for you) ---\n${mix}`);
   if (!s.queue?.length) return out('\n--- queue: empty ---');
   // A loaded set queues every one of its programs: print the next few in full.
   s.queue.forEach((q, i) => {
@@ -115,12 +119,17 @@ try {
     if (!args[0]) throw new Error('usage: dj load <file>');
     const r = await call('POST', '/load', { set: JSON.parse(readFileSync(args[0], 'utf8')) });
     if (!r.ok) throw new Error(`REJECTED, nothing changed: ${r.error}`);
-    console.log(`loaded ${r.segments} segments, ends at cycle ${f2(r.endCycle)}. ${r.started ? 'Playing from cycle 0.' : 'Press start in the player tab.'}`);
+    console.log(`loaded ${r.segments} segments, ends at cycle ${f2(r.endCycle)}. ${r.started ? 'Playing from cycle 0.' : 'Press play in the player tab.'}`);
   } else if (cmd === 'reset') {
     const code = opt('file') ? readFileSync(opt('file'), 'utf8').trim() : '';
     const r = await call('POST', '/reset', { code });
     if (!r.ok) throw new Error(`REJECTED, nothing changed: ${r.error}`);
-    console.log('reset: the old set is stopped (and autosaved if it was edited), the queue is empty. Press start in the player tab.');
+    console.log('reset: the old set is stopped (and autosaved if it was edited), the queue is empty. Press play in the player tab.');
+  } else if (cmd === 'bake') {
+    if (!args[0]) throw new Error('usage: dj bake <track>');
+    const r = await call('POST', '/bake', { track: args[0] });
+    if (!r.ok) throw new Error(`REJECTED, nothing changed: ${r.error}`);
+    console.log(`baked ${args[0]} into ${r.programs} program(s): .djmix(${settingsLiteral(r.settings)}); its sliders are back to neutral`);
   } else if (cmd === 'cancel') {
     const id = args[0];
     if (!id) throw new Error('usage: dj cancel <id|all>');
@@ -128,7 +137,7 @@ try {
     if (!r.ok) throw new Error(r.error);
     console.log(r.removed.length ? `cancelled ${r.removed.map((i) => '#' + i).join(', ')}` : 'nothing cancelled (unknown id, or it already landed)');
   } else {
-    console.log(readFileSync(new URL(import.meta.url), 'utf8').split('\n').slice(1, 15).map((l) => l.replace(/^\/\/ ?/, '')).join('\n'));
+    console.log(readFileSync(new URL(import.meta.url), 'utf8').split('\n').slice(1, 16).map((l) => l.replace(/^\/\/ ?/, '')).join('\n'));
   }
 } catch (err) {
   // The prompt hook must never block or add noise when the server is down.

@@ -9,6 +9,8 @@ Strudel and queue it to land on a bar line while the music keeps playing.
 - `web/`: the player tab. It runs Strudel and owns the clock and the edit queue
   (`web/timeline.mjs` is the deterministic timing layer).
   `web/set.mjs` is the saved-set format.
+  `web/mixer-ui.mjs` draws the mixer into the code view: marks at the right of each
+  track's row, sliders that open under it, and a Cmd-K palette to open a track by name.
 - `bin/dj.mjs`: the CLI you use to read state and queue edits.
 - Prompt hook: `.claude/settings.json` (Claude Code) and `.codex/hooks.json` (Codex) both
   run `bin/dj.mjs mark --hook` when a prompt arrives. It stamps the cycle and prints the
@@ -25,7 +27,7 @@ future changes live in the queue.
    ```sh
    node bin/dj.mjs queue --in 8 --note "drop the bass" <<'EOF'
    setcpm(120/4)
-   $: s("bd*4")
+   kick: s("bd*4")
    EOF
    ```
 
@@ -43,6 +45,11 @@ Timing flags:
 - `--at C`: absolute cycle C.
 - `--now`: immediately, mid-bar.
 - `--quantize Q`: phrase length used when a missed target slips (default 4).
+
+You can queue many future edits in one turn, even while earlier edits are pending.
+For example, if cycle 120 is still ahead, you can issue three queue commands now
+with `--at 120`, `--at 124` and `--at 144`. Each takes a complete program and
+lands independently at its target cycle.
 
 `node bin/dj.mjs cancel <id|all>` removes queued edits that have not landed.
 
@@ -73,12 +80,34 @@ edits are not in it.
   seconds and on stop. `sets/` is gitignored.
 - `node bin/dj.mjs load <file>` (or "load set" in the player) stops what is playing and
   replays the set from cycle 0. A set with a program that does not compile is rejected
-  whole. If the reply says to press start, ask the user to: the tab needs a click first.
+  whole. If the reply says to press play, ask the user to: the tab needs a click first.
 - A loaded set is ordinary queue entries ending in an "end of set" marker, where
   playback stops. To take over partway, `cancel all` and queue as usual; the result is
   a new take and is saved as its own set.
 - With a long queue, `state` prints only the next 3 programs in full; `state --full`
   prints all of them.
+
+## The mixer
+
+The player has a mixer the user drives by hand: per track volume, a one-knob filter
+(left low-pass, right high-pass), reverb amount, delay amount, mute and solo; master
+volume and filter. It is applied on top of the code as notes play, so it reaches every
+program, including ones queued before the move. `dj state` and the prompt hook show
+it under "mixer" with the user's recent moves.
+
+- Reverb and delay above ×1 add to the track, even one whose code has none. The filter
+  sweeps from the track's own cutoff, so the Hz figure shown is what an unfiltered
+  track gets; a track with `.lpf(500)` ends up lower.
+- It is read-only for you. Do not copy its values into the code (a track at volume
+  ×0.6 with `.gain()` lowered to match would play at 0.36), and do not undo it.
+- Treat the moves as taste: if the user keeps pulling the reverb down, write drier new
+  material; if they muted the hats, bring hats back sparingly or ask.
+- "Bake" (a button per track, or `node bin/dj.mjs bake <track>` when the user asks)
+  writes a track's settings into the code of the playing and queued programs as
+  `.djmix({...})` and sets its sliders back to neutral, without changing the sound.
+  Keep `.djmix(...)` calls as they are when you edit a track.
+- Removing or renaming a track the user has mixed loses their settings for it: the
+  queue reply warns. Do it only when the user asked for that track to go.
 
 ## Checks
 
@@ -86,6 +115,7 @@ Every queued edit is checked before it can land (`web/lint.mjs`).
 
 Rejected, because none of these are ever a creative choice:
 
+- an unnamed (`$:`) layer, a name starting with `S`, or two tracks with one name;
 - the program throws when played through the phrase it lands in;
 - a sound name that is not loaded (it would play nothing);
 - a NaN or infinite value.
@@ -115,12 +145,32 @@ first whole bar where it restarts) or accept starting mid-loop.
   and write patterns so one cycle is one 4/4 bar.
 - Base each edit on the code that will be playing when it lands: the last queued
   program before your target cycle, or the live code if the queue is empty.
-- Keep every `$:` line the user did not ask to change exactly as it is.
+- Name every layer: `bass: note(...)`, not `$: note(...)`. Lowercase names (Strudel
+  reads a name starting with `S` as solo), one track per name, and keep a track's
+  name from one program to the next: the mixer follows tracks by name.
+- Keep every track the user did not ask to change exactly as it is.
 - Be quick. Long deliberation is how targets get missed.
 - A queued `setcpm` takes effect at the edit's cycle, to within one scheduler tick.
 - Drum samples come from the dirt-samples set (`bd sd hh cp lt mt ht`; the open hat
   is `ho`, closed `hc`; there is no `rim` or `oh`); synths are
   `sawtooth square triangle sine`. An unknown name is rejected.
+
+## Sharing a set
+
+`share/` is a static player: the same wheel and code view, a play button, no queue,
+no mixer and no server. `bin/share.mjs` puts sets on it.
+
+- `node bin/share.mjs add <name> [--title T]` publishes the program playing now as an
+  endless loop (`loop: true` in the set). The mixer is written into its code as
+  `.djmix({...})`, so it sounds as the user hears it; the live sliders are not touched.
+- `node bin/share.mjs add <name> --file sets/x.json` publishes a whole saved take, played
+  once. A saved take does not carry the mixer. Samples it loaded from
+  `http://localhost:4321/samples/` are published with it.
+- `node bin/share.mjs build` writes the site to `share/dist` (gitignored): deploy that
+  folder to any static host. `list` and `remove <name>` manage `share/sets/`.
+- The page opens the first set in `share/sets/index.json`; a link ending in `#<name>`
+  opens that one. A visitor can also open a set file of their own.
+- Deploying makes the set public: do it only when the user asks.
 
 ## Tests
 
