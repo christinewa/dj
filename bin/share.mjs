@@ -34,6 +34,13 @@ const positional = args.filter((a, i) => !a.startsWith('--') && !VALUED.includes
 const readIndex = () => (existsSync(INDEX) ? JSON.parse(readFileSync(INDEX, 'utf8')) : []);
 const writeJson = (file, data) => writeFileSync(file, JSON.stringify(data, null, 2) + '\n');
 
+const LOAD_CSS = `      /* load set: the one control kept from the bottom bar (added by bin/share.mjs) */
+      #open { position: fixed; left: 2.5vw; top: 2.5vw; font-size: max(11px, 0.85vw); color: #8a8a96; cursor: pointer; }
+      #open:hover, #open:focus-within { color: #ededf2; }
+      #open.failed { color: #ff7ab6; }
+      #file { position: absolute; width: 1px; height: 1px; opacity: 0; }`;
+const LOAD_HTML = `    <label id="open"><span>load set</span><input id="file" type="file" accept=".json,application/json" /></label>`;
+
 function build() {
   rmSync(DIST, { recursive: true, force: true });
   mkdirSync(DIST, { recursive: true });
@@ -43,8 +50,11 @@ function build() {
   const shared = page
     .replace(/\n *<footer id="bar">[\s\S]*?<\/footer>/, '')
     .replace(/\n *\/\* controls: shown while stopped[\s\S]*?(?=\n *<\/style>)/, '')
-    .replace('src="/app.js"', 'src="./player.js"');
-  if (shared.includes('id="bar"') || shared.includes('#bar') || !shared.includes('./player.js')) {
+    .replace('src="/app.js"', 'src="./player.js"')
+    // "load set" lived in that bar; here it sits alone in the top left corner
+    .replace(/\n *<\/style>/, `\n${LOAD_CSS}$&`)
+    .replace(/\n *<script type="module"/, `\n${LOAD_HTML}$&`);
+  if (shared.includes('id="bar"') || shared.includes('#bar') || !shared.includes('./player.js') || !shared.includes('id="file"')) {
     throw new Error('web/index.html no longer has the bottom bar where share build expects it: update build() in bin/share.mjs');
   }
   writeFileSync(path.join(DIST, 'index.html'), shared);

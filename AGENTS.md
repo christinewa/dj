@@ -158,7 +158,7 @@ first whole bar where it restarts) or accept starting mid-loop.
 ## Sharing a set
 
 `share/` is the player as a static site: the page is `web/index.html` itself with its
-bottom bar taken out at build time, running `share/player.js` in place of `web/app.js`.
+bottom bar taken out at build time ("load set" moves to the top left corner), running `share/player.js` in place of `web/app.js`.
 Same wheel, code view and mixer (bake included); no queue commands and no server. Do
 not give it a look of its own: what changes in `web/` is what gets shared. `bin/share.mjs` puts sets on it.
 
@@ -172,7 +172,8 @@ not give it a look of its own: what changes in `web/` is what gets shared. `bin/
 - `node bin/share.mjs build` writes the site to `share/dist` (gitignored): deploy that
   folder to any static host. `list` and `remove <name>` manage `share/sets/`.
 - The page opens the first set in `share/sets/index.json`; a link ending in `#<name>`
-  opens that one. A set file dropped on the page plays there too.
+  opens that one. "load set" in the top left corner (or dropping a file on the page)
+  plays a set file of the listener's own.
 - Deploying makes the set public: do it only when the user asks.
 
 ## Tests

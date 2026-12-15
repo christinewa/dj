@@ -227,7 +227,8 @@ document.addEventListener('keydown', (ev) => {
 
 // --- which set ------------------------------------------------------------------
 // sets/index.json lists the sets published with the page; #name in the link picks one.
-// A set file dropped on the page plays here too, and goes nowhere.
+// "load set" (or a file dropped on the page) plays a set file of the listener's own:
+// it stays in their browser.
 
 const index = await fetch('./sets/index.json').then((r) => (r.ok ? r.json() : [])).catch(() => []);
 
@@ -243,16 +244,28 @@ async function openNamed() {
   }
 }
 
+// what the "load set" control reads: its name, or why the last file was refused
+function say(text, failed = false) {
+  $('open').classList.toggle('failed', failed);
+  $('open').firstElementChild.textContent = text;
+}
+
 async function openFile(file) {
   if (!file) return;
   try {
+    say('loading…');
     const raw = JSON.parse(await file.text());
     await loadSet(raw, raw.title ?? file.name.replace(/\.json$/, ''));
+    say('load set');
   } catch (err) {
-    console.error(`could not open ${file.name}: ${err?.message || err}`);
+    say(`could not load ${file.name}: ${err?.message || err}`, true);
   }
 }
 
+$('file').onchange = (ev) => {
+  openFile(ev.target.files[0]);
+  ev.target.value = ''; // so picking the same file again fires
+};
 window.addEventListener('dragover', (ev) => ev.preventDefault());
 window.addEventListener('drop', (ev) => {
   ev.preventDefault();
