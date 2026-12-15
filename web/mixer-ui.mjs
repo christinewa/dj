@@ -41,7 +41,7 @@ const kbd = (t) => el('kbd', { textContent: t });
 
 // mix: the live mixer object. names(): every track playing, queued or holding
 // settings. onMove(move): a finished move, for the log agents read. bake(name): promise;
-// without it (the static player in share/) there is no bake button.
+// without it there is no bake button.
 export function createMixerUI({ mix, footEl, paletteEl, names, onMove, bake, log }) {
   let focus = null; // the open track, or 'master'
   let param = 'gain'; // the slider the arrow keys move

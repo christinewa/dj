@@ -37,7 +37,18 @@ const writeJson = (file, data) => writeFileSync(file, JSON.stringify(data, null,
 function build() {
   rmSync(DIST, { recursive: true, force: true });
   mkdirSync(DIST, { recursive: true });
-  for (const f of ['index.html', 'player.js']) cpSync(path.join(SHARE, f), path.join(DIST, f));
+  // The page is the live player's own, so the two cannot drift apart. Only its bottom
+  // bar (stop, new set, save, load, log: all of them need the server) is taken out.
+  const page = readFileSync(path.join(ROOT, 'web/index.html'), 'utf8');
+  const shared = page
+    .replace(/\n *<footer id="bar">[\s\S]*?<\/footer>/, '')
+    .replace(/\n *\/\* controls: shown while stopped[\s\S]*?(?=\n *<\/style>)/, '')
+    .replace('src="/app.js"', 'src="./player.js"');
+  if (shared.includes('id="bar"') || shared.includes('#bar') || !shared.includes('./player.js')) {
+    throw new Error('web/index.html no longer has the bottom bar where share build expects it: update build() in bin/share.mjs');
+  }
+  writeFileSync(path.join(DIST, 'index.html'), shared);
+  cpSync(path.join(SHARE, 'player.js'), path.join(DIST, 'player.js'));
   for (const f of ['timeline.mjs', 'lint.mjs', 'set.mjs', 'viz.mjs', 'mix.mjs', 'mixer-ui.mjs']) cpSync(path.join(ROOT, 'web', f), path.join(DIST, f));
   const strudel = path.join(ROOT, 'node_modules/@strudel/web/dist');
   cpSync(strudel, path.join(DIST, 'strudel'), { recursive: true, filter: (src) => path.basename(src) !== 'index.js' });

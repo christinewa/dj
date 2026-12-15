@@ -1,13 +1,14 @@
 // The static player: plays saved dj sets (web/set.mjs) with no server and no agent.
-// Same Strudel, same timeline and same view as the live player (web/app.js), minus
-// the queue commands. The mixer is here too: it starts where the set's author left
-// it (`mix` in the set file) and every listener can move it. Built into share/dist by bin/share.mjs.
+// The page is the live player's own (web/index.html, without its bottom bar: see
+// bin/share.mjs), with the same Strudel, timeline, view and mixer as web/app.js. Only
+// the queue commands are missing. The mixer starts where the set's author left it
+// (`mix` in the set file) and every listener can move it.
 import { initStrudel, initAudioOnFirstClick, samples, soundMap, silence, Pattern, TimeSpan, Fraction } from './strudel/index.mjs';
 import { createTimeline } from './timeline.mjs';
 import { analyzeLayers } from './lint.mjs';
 import { parseSet } from './set.mjs';
 import { startViz } from './viz.mjs';
-import { createMix, track, trackName, withMix, installDjmix } from './mix.mjs';
+import { createMix, track, trackName, withMix, installDjmix, bakeable, bakeCode, TRACK_DEFAULTS } from './mix.mjs';
 import { createMixerUI } from './mixer-ui.mjs';
 
 const SAMPLES = 'github:tidalcycles/dirt-samples';
@@ -20,7 +21,6 @@ let capturedLayers = [];
 let evalCps;
 let loaded = null; // { title, segments, endCycle, loop } of the set on the timeline
 const mix = createMix(); // the sliders: set from the set file, then the listener's
-let note = ''; // what the status line says instead of the clock (loading, errors)
 
 // Created here and resumed on the play click: see the note in web/app.js.
 const audioContext = new AudioContext();
@@ -139,7 +139,6 @@ function loadSet(raw, title) {
     const { segments, endCycle } = parseSet(raw);
     const segs = [];
     for (const [i, s] of segments.entries()) {
-      if (segments.length > 8) note = `loading ${title}… ${i + 1}/${segments.length}`;
       const c = await compile(s.code);
       const contents = (await analyzeLayers(c.layers)).map((a) => a.content ?? null);
       segs.push({ id: i + 1, from: s.from, code: s.code, note: s.note, pattern: c.pattern, layers: c.layers, cps: s.cps ?? c.cps, contents });
@@ -157,10 +156,7 @@ function loadSet(raw, title) {
     mixerUI.refresh(true);
     applyTempo();
     warmSamples(segs);
-    note = '';
-    $('title').textContent = title;
     document.title = `${title} · dj`;
-    $('queue').hidden = segments.length < 2;
     if (wasPlaying) start();
   });
 }
@@ -170,10 +166,6 @@ function tick() {
   if (timeline.activeAt(now())?.end && scheduler.started) stop();
   document.body.classList.toggle('stopped', !scheduler.started);
   mixerUI.refresh();
-  const bpm = Math.round(scheduler.cps * 240);
-  const bar = Math.floor(now()) + 1;
-  $('status').textContent =
-    note || (!loaded ? '' : `${bpm} bpm · bar ${bar}${loaded.loop ? '' : ` of ${Math.ceil(loaded.endCycle)}`}`);
 }
 
 function trackNames() {
@@ -181,8 +173,28 @@ function trackNames() {
   for (const seg of timeline.segments()) for (const l of seg.layers ?? []) if (trackName(l.id)) names.add(trackName(l.id));
   return [...names];
 }
-// no bake here: there is no code to keep, the sliders are the whole point
-const mixerUI = createMixerUI({ mix, footEl: $('mixfoot'), paletteEl: $('palette'), names: trackNames, onMove: () => {}, log: () => {} });
+// Bake, as in the live player: a track's sliders are written into the code of what
+// is playing and of everything still to come, and go back to neutral. The programs
+// are swapped in place, so the set still plays the same from the top.
+function bake(name) {
+  return serial(async () => {
+    const settings = bakeable(mix.tracks[name] ?? {});
+    if (!Object.keys(settings).length) throw new Error(`${name}: nothing to bake, its sliders are neutral`);
+    const live = timeline.activeAt(horizon());
+    const baked = [];
+    for (const seg of timeline.segments()) {
+      if (seg.end || (seg !== live && seg.from <= horizon())) continue;
+      const code = bakeCode(seg.code, name, settings);
+      if (code) baked.push([seg, code, await compile(code)]);
+    }
+    if (!baked.length) throw new Error(`no program playing or still to come has a track named "${name}"`);
+    // nothing awaits from here: code and sliders change together
+    for (const [seg, code, c] of baked) timeline.add({ ...seg, code, pattern: c.pattern, layers: c.layers, cps: c.cps ?? seg.cps });
+    Object.assign(mix.tracks[name], { ...TRACK_DEFAULTS, solo: mix.tracks[name].solo });
+    mixerUI.refresh(true);
+  });
+}
+const mixerUI = createMixerUI({ mix, footEl: $('mixfoot'), paletteEl: $('palette'), names: trackNames, onMove: () => {}, bake, log: (line) => console.log(line) });
 
 startViz({
   source: {
@@ -194,8 +206,6 @@ startViz({
   canvas: $('dial'),
   codeEl: $('code'),
   runway: $('runway'),
-  nextEl: $('next'),
-  afterEl: $('after'),
   onRows: (rows) => mixerUI.attach(rows),
 });
 
@@ -217,36 +227,19 @@ document.addEventListener('keydown', (ev) => {
 
 // --- which set ------------------------------------------------------------------
 // sets/index.json lists the sets published with the page; #name in the link picks one.
-// Anyone can also open a set file of their own: it plays here and goes nowhere.
+// A set file dropped on the page plays here too, and goes nowhere.
 
 const index = await fetch('./sets/index.json').then((r) => (r.ok ? r.json() : [])).catch(() => []);
-
-function renderList(current) {
-  $('sets').replaceChildren(
-    ...(index.length > 1 ? index : []).map((e) => {
-      const a = document.createElement('a');
-      a.href = `#${e.name}`;
-      a.textContent = e.title;
-      if (e.name === current) a.className = 'cur';
-      return a;
-    }),
-  );
-}
 
 async function openNamed() {
   const want = decodeURIComponent(location.hash.slice(1));
   const entry = index.find((e) => e.name === want) ?? index[0];
-  renderList(entry?.name);
-  if (!entry) {
-    note = 'no set here yet: open a set file';
-    return;
-  }
+  if (!entry) return;
   try {
-    note = `loading ${entry.title}…`;
     const raw = await fetch(`./sets/${entry.name}.json`).then((r) => r.json());
     await loadSet(raw, raw.title ?? entry.title);
   } catch (err) {
-    note = `could not load ${entry.title}: ${err?.message || err}`;
+    console.error(`could not load ${entry.title}: ${err?.message || err}`);
   }
 }
 
@@ -255,16 +248,11 @@ async function openFile(file) {
   try {
     const raw = JSON.parse(await file.text());
     await loadSet(raw, raw.title ?? file.name.replace(/\.json$/, ''));
-    renderList(null);
   } catch (err) {
-    note = `could not open ${file.name}: ${err?.message || err}`;
+    console.error(`could not open ${file.name}: ${err?.message || err}`);
   }
 }
 
-$('file').onchange = (ev) => {
-  openFile(ev.target.files[0]);
-  ev.target.value = '';
-};
 window.addEventListener('dragover', (ev) => ev.preventDefault());
 window.addEventListener('drop', (ev) => {
   ev.preventDefault();
