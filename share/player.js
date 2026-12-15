@@ -1,12 +1,14 @@
 // The static player: plays saved dj sets (web/set.mjs) with no server and no agent.
 // Same Strudel, same timeline and same view as the live player (web/app.js), minus
-// the queue commands and the mixer. Built into share/dist by bin/share.mjs.
+// the queue commands. The mixer is here too: it starts where the set's author left
+// it (`mix` in the set file) and every listener can move it. Built into share/dist by bin/share.mjs.
 import { initStrudel, initAudioOnFirstClick, samples, soundMap, silence, Pattern, TimeSpan, Fraction } from './strudel/index.mjs';
 import { createTimeline } from './timeline.mjs';
 import { analyzeLayers } from './lint.mjs';
 import { parseSet } from './set.mjs';
 import { startViz } from './viz.mjs';
-import { installDjmix } from './mix.mjs';
+import { createMix, track, trackName, withMix, installDjmix } from './mix.mjs';
+import { createMixerUI } from './mixer-ui.mjs';
 
 const SAMPLES = 'github:tidalcycles/dirt-samples';
 const $ = (id) => document.getElementById(id);
@@ -17,6 +19,7 @@ let evalError = null;
 let capturedLayers = [];
 let evalCps;
 let loaded = null; // { title, segments, endCycle, loop } of the set on the timeline
+const mix = createMix(); // the sliders: set from the set file, then the listener's
 let note = ''; // what the status line says instead of the clock (loading, errors)
 
 // Created here and resumed on the play click: see the note in web/app.js.
@@ -41,7 +44,8 @@ scheduler.setCps = (cps) => {
   evalCps = cps;
 };
 
-// capture each `name:` layer as written, for the rings and the code lights
+// each `name:` layer plays through the mixer (read at play time, so sliders are
+// live) and is captured as written, for the rings and the code lights
 {
   let p = Pattern.prototype.p;
   Object.defineProperty(Pattern.prototype, 'p', {
@@ -49,8 +53,9 @@ scheduler.setCps = (cps) => {
     get: () => p,
     set(fn) {
       p = function (id) {
-        const out = fn.call(this, id);
-        if (out === this) capturedLayers.push({ id, pattern: this });
+        const mixed = withMix(this, id, () => mix, Pattern);
+        const out = fn.call(mixed, id);
+        if (out === mixed) capturedLayers.push({ id, pattern: this });
         return out;
       };
     },
@@ -145,6 +150,11 @@ function loadSet(raw, title) {
     stop();
     timeline.load(segs);
     loaded = { title, segments: segments.length, endCycle, loop: !!raw.loop };
+    // the mixer as the set was shared, replacing whatever the last set left
+    Object.assign(mix, createMix());
+    if (raw.mix?.master) Object.assign(mix.master, raw.mix.master);
+    for (const [name, t] of Object.entries(raw.mix?.tracks ?? {})) Object.assign(track(mix, name), t);
+    mixerUI.refresh(true);
     applyTempo();
     warmSamples(segs);
     note = '';
@@ -159,11 +169,20 @@ function tick() {
   applyTempo();
   if (timeline.activeAt(now())?.end && scheduler.started) stop();
   document.body.classList.toggle('stopped', !scheduler.started);
+  mixerUI.refresh();
   const bpm = Math.round(scheduler.cps * 240);
   const bar = Math.floor(now()) + 1;
   $('status').textContent =
     note || (!loaded ? '' : `${bpm} bpm · bar ${bar}${loaded.loop ? '' : ` of ${Math.ceil(loaded.endCycle)}`}`);
 }
+
+function trackNames() {
+  const names = new Set(Object.keys(mix.tracks));
+  for (const seg of timeline.segments()) for (const l of seg.layers ?? []) if (trackName(l.id)) names.add(trackName(l.id));
+  return [...names];
+}
+// no bake here: there is no code to keep, the sliders are the whole point
+const mixerUI = createMixerUI({ mix, footEl: $('mixfoot'), paletteEl: $('palette'), names: trackNames, onMove: () => {}, log: () => {} });
 
 startViz({
   source: {
@@ -177,6 +196,7 @@ startViz({
   runway: $('runway'),
   nextEl: $('next'),
   afterEl: $('after'),
+  onRows: (rows) => mixerUI.attach(rows),
 });
 
 $('toggle').onclick = async () => {

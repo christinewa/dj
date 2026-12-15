@@ -157,12 +157,13 @@ first whole bar where it restarts) or accept starting mid-loop.
 
 ## Sharing a set
 
-`share/` is a static player: the same wheel and code view, a play button, no queue,
-no mixer and no server. `bin/share.mjs` puts sets on it.
+`share/` is a static player: the same wheel, code view and mixer, a play button, no
+queue and no server. `bin/share.mjs` puts sets on it.
 
 - `node bin/share.mjs add <name> [--title T]` publishes the program playing now as an
-  endless loop (`loop: true` in the set). The mixer is written into its code as
-  `.djmix({...})`, so it sounds as the user hears it; the live sliders are not touched.
+  endless loop (`loop: true` in the set). The mixer as it is set now goes into the set
+  as `mix`: the page's sliders start there and each listener can move them. The code
+  stays as written and the live sliders are not touched.
 - `node bin/share.mjs add <name> --file sets/x.json` publishes a whole saved take, played
   once. A saved take does not carry the mixer. Samples it loaded from
   `http://localhost:4321/samples/` are published with it.

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // share: put sets on the static player (share/), which needs no server and no agent.
 //   share add <name> [--title T]             the program playing now, as an endless loop,
-//                                            with the mixer written into its code
+//                                            with the mixer as it is set now
 //   share add <name> --file F [--title T]    a saved set as it is (the whole take, played once)
 //   share remove <name>
 //   share list
@@ -11,8 +11,7 @@
 import { readFileSync, writeFileSync, mkdirSync, rmSync, cpSync, existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { splitBlocks } from '../web/lint.mjs';
-import { bakeable, bakeCode, trackName, TRACK_DEFAULTS } from '../web/mix.mjs';
+import { describeMix } from '../web/mix.mjs';
 import { parseSet, FORMAT, VERSION } from '../web/set.mjs';
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
@@ -35,29 +34,11 @@ const positional = args.filter((a, i) => !a.startsWith('--') && !VALUED.includes
 const readIndex = () => (existsSync(INDEX) ? JSON.parse(readFileSync(INDEX, 'utf8')) : []);
 const writeJson = (file, data) => writeFileSync(file, JSON.stringify(data, null, 2) + '\n');
 
-// Write the mixer (as `dj state` reports it) into a program, so it sounds the same
-// with no mixer at all. Same maths as "bake": see web/mix.mjs.
-export function bakeMix(code, mix) {
-  const tracks = mix?.tracks ?? {};
-  const solo = Object.values(tracks).some((t) => t.solo);
-  const names = splitBlocks(code).map((b) => trackName(b.label)).filter(Boolean);
-  for (const name of names) {
-    const settings = bakeable({ ...TRACK_DEFAULTS, ...tracks[name] });
-    if (solo && !tracks[name]?.solo) settings.mute = true;
-    if (Object.keys(settings).length) code = bakeCode(code, name, settings) ?? code;
-    const master = {};
-    if (mix?.master && mix.master.gain !== 1) master.gain = mix.master.gain;
-    if (mix?.master?.filter) master.filter = mix.master.filter;
-    if (Object.keys(master).length) code = bakeCode(code, name, master) ?? code;
-  }
-  return code;
-}
-
 function build() {
   rmSync(DIST, { recursive: true, force: true });
   mkdirSync(DIST, { recursive: true });
   for (const f of ['index.html', 'player.js']) cpSync(path.join(SHARE, f), path.join(DIST, f));
-  for (const f of ['timeline.mjs', 'lint.mjs', 'set.mjs', 'viz.mjs', 'mix.mjs']) cpSync(path.join(ROOT, 'web', f), path.join(DIST, f));
+  for (const f of ['timeline.mjs', 'lint.mjs', 'set.mjs', 'viz.mjs', 'mix.mjs', 'mixer-ui.mjs']) cpSync(path.join(ROOT, 'web', f), path.join(DIST, f));
   const strudel = path.join(ROOT, 'node_modules/@strudel/web/dist');
   cpSync(strudel, path.join(DIST, 'strudel'), { recursive: true, filter: (src) => path.basename(src) !== 'index.js' });
   cpSync(SETS, path.join(DIST, 'sets'), { recursive: true });
@@ -85,11 +66,11 @@ if (import.meta.url === `file://${process.argv[1]}`) {
       } else {
         const s = await fetch(`${BASE}/state`, { signal: AbortSignal.timeout(5000) }).then((r) => r.json());
         if (!s.live?.code) throw new Error('nothing is playing: open the player, or pass --file <set.json>');
-        const code = bakeMix(s.live.code, s.mix);
-        // endCycle is only where other players stop; this page loops it for good
-        set = { format: FORMAT, version: VERSION, strudel: s.strudel, loop: true, endCycle: 32, segments: [{ from: 0, cps: s.cps, code }] };
+        // endCycle is only where other players stop; this page loops it for good.
+        // mix: where the sliders start on the page (the code stays as written)
+        set = { format: FORMAT, version: VERSION, strudel: s.strudel, loop: true, endCycle: 32, mix: s.mix, segments: [{ from: 0, cps: s.cps, code: s.live.code }] };
         parseSet(set);
-        console.log(code);
+        console.log(describeMix(s.mix) || 'mixer: all neutral');
       }
       const title = opt('title') ?? set.title ?? name;
       set = { ...set, title };

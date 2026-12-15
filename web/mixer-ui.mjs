@@ -40,7 +40,8 @@ const el = (tag, props = {}, ...kids) => {
 const kbd = (t) => el('kbd', { textContent: t });
 
 // mix: the live mixer object. names(): every track playing, queued or holding
-// settings. onMove(move): a finished move, for the log agents read. bake(name): promise.
+// settings. onMove(move): a finished move, for the log agents read. bake(name): promise;
+// without it (the static player in share/) there is no bake button.
 export function createMixerUI({ mix, footEl, paletteEl, names, onMove, bake, log }) {
   let focus = null; // the open track, or 'master'
   let param = 'gain'; // the slider the arrow keys move
@@ -147,9 +148,12 @@ export function createMixerUI({ mix, footEl, paletteEl, names, onMove, bake, log
     if (name !== 'master') {
       out.muteBtn = el('button', { type: 'button', onclick: () => toggle(name, 'mute') }, kbd('m'), ' mute');
       out.soloBtn = el('button', { type: 'button', onclick: () => toggle(name, 'solo') }, kbd('s'), ' solo');
-      const bakeBtn = el('button', { type: 'button', onclick: () => doBake(name) }, kbd('b'), ' bake');
-      bakeBtn.title = 'write these settings into the code of what is playing and queued, and reset the sliders';
-      acts.append(out.muteBtn, out.soloBtn, bakeBtn);
+      acts.append(out.muteBtn, out.soloBtn);
+      if (bake) {
+        const bakeBtn = el('button', { type: 'button', onclick: () => doBake(name) }, kbd('b'), ' bake');
+        bakeBtn.title = 'write these settings into the code of what is playing and queued, and reset the sliders';
+        acts.append(bakeBtn);
+      }
     }
     acts.append(
       el('span', {}, kbd('←'), ' ', kbd('→'), ' nudge'),
@@ -288,7 +292,7 @@ export function createMixerUI({ mix, footEl, paletteEl, names, onMove, bake, log
     } else if (e.key === 'Escape') open(null);
     else if (name !== 'master' && low === 'm') toggle(name, 'mute');
     else if (name !== 'master' && low === 's') toggle(name, 'solo');
-    else if (name !== 'master' && low === 'b') doBake(name);
+    else if (bake && name !== 'master' && low === 'b') doBake(name);
     else return;
     e.preventDefault();
   });
